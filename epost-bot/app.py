@@ -485,7 +485,27 @@ class App:
         self.root.after(300, self.poll)
 
 
+def single_instance():
+    """프로그램이 두 개 켜지지 않도록 막습니다. 이미 켜져 있으면 None."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        s.bind(("127.0.0.1", 47651))
+        s.listen(1)
+        return s
+    except OSError:
+        s.close()
+        return None
+
+
 def main():
+    lock = single_instance()
+    if lock is None:
+        r = tk.Tk()
+        r.withdraw()
+        messagebox.showinfo("이미 켜져 있어요", "송장 프로그램이 이미 켜져 있어요.\n작업 표시줄에서 열려 있는 창을 찾아 주세요.")
+        r.destroy()
+        return
     root = tk.Tk()
     try:
         App(root)
