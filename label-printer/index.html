@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>송장 라벨 출력</title>
+<meta name="claude:search" content="온라인 판매 주문을 택배 라벨로 만들어 인쇄하는 도구입니다. 주문 엑셀을 올리거나 직접 입력하면 받는 사람, 주소, 상품, 수량이 담긴 라벨을 라벨 프린터나 A4로 출력합니다. 송장번호가 있으면 바코드도 함께 찍습니다.">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#07130d);--ink:light-dark(#0b0b10,#eef6f1);--g:#00a862;--gd:#008a50;--mist:light-dark(#eafaf2,#0f2219);--mute:light-dark(#4a5550,#a9bdb2);--line:light-dark(#d9e4de,#1f3a2c);--card:light-dark(#fff,#0c1a13)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--g);color:#fff;padding:22px 20px}
+header .w{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:clamp(26px,4vw,36px);line-height:1.1}
+header p{margin:4px 0 0;opacity:.95;font-size:15px}
+.w{max-width:1240px;margin:0 auto}
+main{padding:20px}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+h2{font-size:19px;margin:22px 0 10px}
+h2:first-child{margin-top:0}
+.box{background:var(--mist);border-radius:14px;padding:16px}
+label{display:block;font-size:14px;color:var(--mute);margin-bottom:4px}
+input,select,textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink)}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:3px solid var(--g);outline-offset:1px}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin-bottom:10px}
+button{font:inherit;font-weight:500;min-height:44px;padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.pri{background:var(--g);border-color:var(--g);color:#fff}
+button.pri:hover{background:var(--gd)}
+header button.pri{background:#fff;color:var(--gd);border-color:#fff;font-size:18px;font-weight:700;padding:10px 26px}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+.drop{border:2px dashed var(--g);border-radius:14px;padding:22px;text-align:center;cursor:pointer;background:var(--card)}
+.drop b{display:block;font-size:17px}
+.drop span{color:var(--mute);font-size:14px}
+.drop.on{background:var(--mist)}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:500;white-space:nowrap}
+td input[type=checkbox]{width:22px;height:22px}
+td.x button{min-height:32px;padding:2px 10px}
+.msg{margin:10px 0 0;font-size:14px;color:var(--mute)}
+.warn{background:#fff4d6;color:#5a4300;border-radius:10px;padding:10px 14px;font-size:14px;margin-bottom:12px;display:none}
+#prev{display:flex;flex-wrap:wrap;gap:16px;justify-content:center;background:light-dark(#eef1ef,#13241b);padding:16px;border-radius:14px;min-height:200px;align-content:flex-start}
+#prev .label{box-shadow:0 2px 10px rgba(0,0,0,.15)}
+.cnt{font-weight:700;color:var(--g)}
+details{margin-top:12px}
+summary{cursor:pointer;color:var(--mute);font-size:14px}
+
+/* label */
+.label{background:#fff;color:#000;font-family:"Noto Sans KR",sans-serif;overflow:hidden;display:flex;flex-direction:column;border:1px solid #000;padding:var(--pad)}
+.label .to{flex:1;display:flex;flex-direction:column;gap:.6em;font-size:var(--fs)}
+.label .t{font-size:.75em;font-weight:700;border-bottom:2px solid #000;padding-bottom:.2em;letter-spacing:.05em}
+.label .nm{font-size:1.9em;font-weight:900;line-height:1.1}
+.label .ph{font-size:1.15em;font-weight:700}
+.label .ad{font-size:1.2em;font-weight:500;line-height:1.35;word-break:keep-all;overflow-wrap:anywhere}
+.label .it{border:2px solid #000;padding:.35em .5em;font-size:1.1em;font-weight:700;display:flex;justify-content:space-between;gap:.5em}
+.label .me{font-size:.9em}
+.label .fr{border-top:1px dashed #000;padding-top:.4em;font-size:.8em;margin-top:.4em}
+.label svg{width:100%;height:auto;max-height:22%}
+.label .no{text-align:center;font-weight:700;font-size:var(--fs)}
+
+#print{display:none}
+@media print{
+ body>*:not(#print){display:none!important}
+ #print{display:block}
+ body{background:#fff}
+ #print .label{border:0;break-after:page;page-break-after:always}
+ #print .sheet{display:grid;break-after:page;page-break-after:always}
+ #print .sheet .label{break-after:auto;page-break-after:auto;border:1px dashed #999}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+<style id="pagecss"></style>
+</head>
+<body>
+<header><div class="w">
+ <div><h1>송장 라벨 출력</h1><p>주문 엑셀을 올리거나 직접 입력 → 라벨 크기 선택 → 인쇄</p></div>
+ <button class="pri" id="pbtn">인쇄하기 (<span id="pc">0</span>장)</button>
+</div></header>
+
+<main class="w">
+<div class="warn" id="fw">이 화면(Claude 링크)에서는 인쇄가 막혀 있어요. 내려받은 <b>송장라벨출력.html</b> 파일을 크롬에서 열어 인쇄해 주세요.</div>
+<div class="grid">
+<section>
+ <h2>1. 주문 불러오기</h2>
+ <div class="drop" id="drop" tabindex="0" role="button">
+  <b>주문 엑셀 파일을 여기에 끌어 놓거나 눌러서 선택</b>
+  <span>스마트스토어 · 쿠팡 · 직접 만든 엑셀(.xlsx, .xls, .csv) 모두 가능</span>
+  <input type="file" id="file" accept=".xlsx,.xls,.csv" hidden>
+ </div>
+ <p class="msg" id="fmsg"></p>
+
+ <details id="addbox">
+  <summary>주문 직접 입력하기</summary>
+  <div class="box" style="margin-top:10px">
+   <form id="addf">
+    <div class="row"><div><label for="a_nm">받는 분</label><input id="a_nm" required></div><div><label for="a_ph">전화번호</label><input id="a_ph" inputmode="tel"></div></div>
+    <div class="row"><div><label for="a_ad">주소</label><input id="a_ad" required></div></div>
+    <div class="row"><div><label for="a_it">상품명</label><input id="a_it"></div><div><label for="a_qt">수량</label><input id="a_qt" type="number" min="1" value="1"></div></div>
+    <div class="row"><div><label for="a_me">배송 메모</label><input id="a_me"></div><div><label for="a_no">송장번호 (있으면)</label><input id="a_no" inputmode="numeric"></div></div>
+    <button class="pri" type="submit">주문 추가</button>
+   </form>
+  </div>
+ </details>
+
+ <h2>2. 주문 목록 <span class="cnt" id="oc"></span></h2>
+ <div class="btns" style="margin-bottom:10px">
+  <button id="all">모두 선택</button><button id="none">선택 해제</button><button id="clr">목록 비우기</button>
+ </div>
+ <div class="scroll"><table>
+  <thead><tr><th>인쇄</th><th>받는 분</th><th>주소</th><th>상품 · 수량</th><th>송장번호</th><th></th></tr></thead>
+  <tbody id="tb"></tbody>
+ </table></div>
+
+ <h2>3. 라벨 설정</h2>
+ <div class="box">
+  <div class="row">
+   <div><label for="sz">라벨 크기</label>
+    <select id="sz">
+     <option value="100x150">100 × 150mm (택배 라벨 프린터 기본)</option>
+     <option value="100x100">100 × 100mm</option>
+     <option value="100x120">100 × 120mm</option>
+     <option value="80x50">80 × 50mm (작은 라벨)</option>
+     <option value="a4-4">A4 용지에 4장씩</option>
+     <option value="a4-1">A4 용지에 1장씩</option>
+     <option value="custom">직접 입력</option>
+    </select></div>
+   <div id="cw"><label for="cwv">가로 (mm)</label><input id="cwv" type="number" value="100"></div>
+   <div id="ch"><label for="chv">세로 (mm)</label><input id="chv" type="number" value="150"></div>
+  </div>
+  <div class="row">
+   <div><label for="fs">글자 크기</label>
+    <select id="fs"><option value="0.85">작게</option><option value="1" selected>보통</option><option value="1.2">크게</option></select></div>
+   <div><label for="bc">송장번호 바코드</label>
+    <select id="bc"><option value="1">넣기</option><option value="0">빼기</option></select></div>
+  </div>
+  <h2 style="margin-top:8px">보내는 분 (저장됨)</h2>
+  <div class="row"><div><label for="s_nm">이름 / 상호</label><input id="s_nm"></div><div><label for="s_ph">전화번호</label><input id="s_ph"></div></div>
+  <div class="row"><div><label for="s_ad">주소</label><input id="s_ad"></div></div>
+ </div>
+</section>
+
+<section>
+ <h2>미리 보기</h2>
+ <div id="prev"></div>
+ <p class="msg">인쇄할 때 크롬 인쇄 창에서 <b>프린터</b>를 라벨 프린터로 고르고, <b>여백: 없음</b>, <b>배율: 100%</b>(또는 기본)로 맞추세요. 한 번 맞추면 다음부터는 그대로 나와요.</p>
+</section>
+</div>
+</main>
+
+<div id="print"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+let orders=store.get('lp_orders',[]);
+const setF=['sz','cwv','chv','fs','bc','s_nm','s_ph','s_ad'];
+const saved=store.get('lp_set',{});
+setF.forEach(k=>{if(saved[k]!=null)$(k).value=saved[k]});
+
+const inFrame=(()=>{try{return window.self!==window.top}catch(e){return true}})();
+if(inFrame&&!location.protocol.startsWith('file'))$('fw').style.display='block';
+
+/* column detection */
+const COLS={
+ nm:['수취인명','수취인이름','수취인','받는분','받는사람','받는 분','받는 사람','수령인','수하인명','고객명','이름'],
+ ph:['수취인연락처1','수취인전화번호','수취인 전화번호','수취인연락처','받는분전화','연락처','휴대폰','전화번호','핸드폰','수하인전화번호'],
+ ad:['통합배송지','배송지','수취인 주소','수취인주소','받는분주소','주소','배송주소','수하인주소'],
+ it:['상품명','노출상품명','등록상품명','품목','상품','품명'],
+ op:['옵션정보','옵션명','옵션','등록옵션명'],
+ qt:['수량','구매수(수량)','구매수','주문수량','박스수'],
+ me:['배송메세지','배송메시지','배송 메세지','배송요청사항','메모','요청사항'],
+ no:['송장번호','운송장번호','운송장','송장']
+};
+const norm=s=>String(s??'').replace(/\s/g,'');
+function findCol(head,keys){
+ const h=head.map(norm);
+ for(const k of keys){const i=h.indexOf(norm(k));if(i>=0)return i}
+ for(const k of keys){const i=h.findIndex(x=>x.includes(norm(k)));if(i>=0)return i}
+ return -1;
+}
+function readSheet(rows){
+ let hi=rows.findIndex(r=>r&&findCol(r,COLS.nm)>=0&&findCol(r,COLS.ad)>=0);
+ if(hi<0)return null;
+ const head=rows[hi].map(x=>String(x??''));
+ const c={};for(const k in COLS)c[k]=findCol(head,COLS[k]);
+ if(c.ad>=0){const zipI=findCol(head,['우편번호']);c.zip=zipI}
+ const out=[];
+ for(const r of rows.slice(hi+1)){
+  if(!r)continue;
+  const g=k=>c[k]>=0?String(r[c[k]]??'').trim():'';
+  if(!g('nm')&&!g('ad'))continue;
+  let it=g('it');const op=g('op');if(op&&!it.includes(op))it+=' / '+op;
+  let ad=g('ad');const zip=c.zip>=0?String(r[c.zip]??'').trim():'';if(zip&&!ad.includes(zip))ad='('+zip+') '+ad;
+  out.push({id:Date.now()+Math.random(),on:true,nm:g('nm'),ph:g('ph'),ad,it,qt:g('qt')||'1',me:g('me'),no:g('no').replace(/\.0$/,'')});
+ }
+ return out;
+}
+async function loadFile(f){
+ $('fmsg').textContent='읽는 중…';
+ try{
+  if(!window.XLSX)throw new Error('엑셀 읽기 도구를 불러오지 못했어요. 인터넷 연결을 확인해 주세요.');
+  const buf=await f.arrayBuffer();
+  const wb=XLSX.read(buf,{type:'array'});
+  let got=null;
+  for(const n of wb.SheetNames){
+   const rows=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:false,defval:''});
+   got=readSheet(rows);if(got&&got.length)break;
+  }
+  if(!got||!got.length){$('fmsg').textContent='받는 분 이름과 주소 칸을 찾지 못했어요. 첫 줄에 "수취인명", "주소" 같은 제목이 있는지 확인해 주세요.';return}
+  orders=orders.concat(got);save();render();
+  $('fmsg').textContent=`${f.name}에서 주문 ${got.length}건을 불러왔어요.`;
+ }catch(e){$('fmsg').textContent='파일을 읽지 못했어요: '+e.message}
+}
+
+/* sizes */
+function size(){
+ const v=$('sz').value;
+ if(v==='custom')return{w:+$('cwv').value||100,h:+$('chv').value||150,per:1,page:null};
+ if(v==='a4-4')return{w:105,h:148.5,per:4,page:[210,297]};
+ if(v==='a4-1')return{w:210,h:297,per:1,page:[210,297]};
+ const [w,h]=v.split('x').map(Number);return{w,h,per:1,page:null};
+}
+function labelHTML(o,s,id){
+ const f=+$('fs').value;
+ const base=Math.min(s.w,s.h*0.75)*0.042*f;
+ const st=`width:${s.w}mm;height:${s.h}mm;--fs:${base}mm;--pad:${Math.max(2.5,s.w*0.04)}mm`;
+ const from=[$('s_nm').value,$('s_ph').value].filter(Boolean).join(' · ');
+ const bar=$('bc').value==='1'&&o.no;
+ return `<div class="label" style="${st}"><div class="to">
+  <div class="t">받는 분</div>
+  <div class="nm">${esc(o.nm)}</div>
+  ${o.ph?`<div class="ph">${esc(o.ph)}</div>`:''}
+  <div class="ad">${esc(o.ad)}</div>
+  ${o.it||o.qt?`<div class="it"><span>${esc(o.it)}</span><span>${esc(o.qt)}개</span></div>`:''}
+  ${o.me?`<div class="me">메모: ${esc(o.me)}</div>`:''}
+ </div>
+ ${bar?`<svg data-bc="${esc(o.no)}" id="${id}"></svg>`:o.no?`<div class="no">송장 ${esc(o.no)}</div>`:''}
+ ${from||$('s_ad').value?`<div class="fr">보내는 분: ${esc(from)}${$('s_ad').value?'<br>'+esc($('s_ad').value):''}</div>`:''}
+ </div>`;
+}
+function drawBars(root){
+ if(!window.JsBarcode)return;
+ root.querySelectorAll('svg[data-bc]').forEach(el=>{
+  try{JsBarcode(el,el.dataset.bc,{format:'CODE128',displayValue:true,fontSize:16,height:50,margin:0,width:2})}catch(e){el.outerHTML='<div class="no">송장 '+esc(el.dataset.bc)+'</div>'}
+ });
+}
+function render(){
+ const sel=orders.filter(o=>o.on);
+ $('oc').textContent=orders.length?`${orders.length}건 (인쇄 ${sel.length}건)`:'';
+ $('pc').textContent=sel.length;
+ $('tb').innerHTML=orders.length?orders.map((o,i)=>`<tr>
+  <td><input type="checkbox" data-i="${i}" ${o.on?'checked':''} aria-label="인쇄 선택"></td>
+  <td><b>${esc(o.nm)}</b><br><small>${esc(o.ph)}</small></td>
+  <td>${esc(o.ad)}</td>
+  <td>${esc(o.it)} · ${esc(o.qt)}개</td>
+  <td>${esc(o.no)}</td>
+  <td class="x"><button data-d="${i}" aria-label="삭제">삭제</button></td></tr>`).join('')
+  :'<tr><td colspan="6" style="text-align:center;color:var(--mute);padding:24px">아직 주문이 없어요. 엑셀을 올리거나 직접 입력해 주세요.</td></tr>';
+ const s=size();
+ const shown=sel.length?sel.slice(0,6):[{nm:'홍길동',ph:'010-1234-5678',ad:'(06236) 서울특별시 강남구 테헤란로 123, 4층',it:'대추방울토마토 2kg',qt:'1',me:'문 앞에 놓아 주세요',no:'123456789012'}];
+ const sc=Math.min(1,360/(s.w*3.78));
+ $('prev').innerHTML=shown.map((o,i)=>`<div style="zoom:${sc}">${labelHTML(o,s,'pv'+i)}</div>`).join('')+(sel.length>6?`<p class="msg" style="width:100%;text-align:center">외 ${sel.length-6}장 더</p>`:'')+(sel.length?'':'<p class="msg" style="width:100%;text-align:center">예시 라벨이에요</p>');
+ drawBars($('prev'));
+ $('cw').style.display=$('ch').style.display=$('sz').value==='custom'?'':'none';
+}
+function save(){store.set('lp_orders',orders);const o={};setF.forEach(k=>o[k]=$(k).value);store.set('lp_set',o)}
+
+function doPrint(){
+ const sel=orders.filter(o=>o.on);
+ if(!sel.length){alertBox('인쇄할 주문이 없어요. 주문을 불러오고 체크해 주세요.');return}
+ const s=size();
+ const pw=s.page?s.page[0]:s.w,ph=s.page?s.page[1]:s.h;
+ $('pagecss').textContent=`@page{size:${pw}mm ${ph}mm;margin:0}`;
+ let html='';
+ if(s.per>1){
+  for(let i=0;i<sel.length;i+=s.per){
+   html+=`<div class="sheet" style="width:210mm;height:297mm;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr">${sel.slice(i,i+s.per).map((o,j)=>labelHTML(o,s,'pr'+i+'_'+j)).join('')}</div>`;
+  }
+ }else html=sel.map((o,i)=>labelHTML(o,s,'pr'+i)).join('');
+ $('print').innerHTML=html;
+ drawBars($('print'));
+ if(inFrame&&!location.protocol.startsWith('file')){$('fw').style.display='block';$('fw').scrollIntoView({behavior:'smooth'})}
+ setTimeout(()=>{try{window.print()}catch(e){}},150);
+}
+function alertBox(t){$('fmsg').textContent=t;$('fmsg').scrollIntoView({behavior:'smooth',block:'center'})}
+
+/* events */
+$('pbtn').onclick=doPrint;
+$('drop').onclick=()=>$('file').click();
+$('drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('file').click()}};
+$('file').onchange=e=>{if(e.target.files[0])loadFile(e.target.files[0]);e.target.value=''};
+$('drop').ondragover=e=>{e.preventDefault();$('drop').classList.add('on')};
+$('drop').ondragleave=()=>$('drop').classList.remove('on');
+$('drop').ondrop=e=>{e.preventDefault();$('drop').classList.remove('on');if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0])};
+$('addf').onsubmit=e=>{
+ e.preventDefault();
+ orders.push({id:Date.now(),on:true,nm:$('a_nm').value.trim(),ph:$('a_ph').value.trim(),ad:$('a_ad').value.trim(),it:$('a_it').value.trim(),qt:$('a_qt').value||'1',me:$('a_me').value.trim(),no:$('a_no').value.trim()});
+ ['a_nm','a_ph','a_ad','a_it','a_me','a_no'].forEach(k=>$(k).value='');$('a_qt').value=1;
+ save();render();$('a_nm').focus();
+};
+$('tb').onclick=e=>{
+ const d=e.target.dataset;
+ if(d.d!=null){orders.splice(+d.d,1);save();render()}
+};
+$('tb').onchange=e=>{const i=e.target.dataset.i;if(i!=null){orders[+i].on=e.target.checked;save();render()}};
+$('all').onclick=()=>{orders.forEach(o=>o.on=true);save();render()};
+$('none').onclick=()=>{orders.forEach(o=>o.on=false);save();render()};
+let clrArm=false;
+$('clr').onclick=()=>{
+ if(!clrArm){clrArm=true;$('clr').textContent='한 번 더 누르면 모두 지워져요';setTimeout(()=>{clrArm=false;$('clr').textContent='목록 비우기'},3000);return}
+ orders=[];clrArm=false;$('clr').textContent='목록 비우기';save();render();
+};
+setF.forEach(k=>$(k).addEventListener('input',()=>{save();render()}));
+render();
+}
+</script>
+</body>
+</html>
