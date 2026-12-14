@@ -1,6 +1,6 @@
 {
- "version": 6,
- "note": "[1] 받는 분: 같은 형식도 읽기",
+ "version": 7,
+ "note": "텔레그램 특수 공백 처리 (이름 인식 개선)",
  "files": [
   "CLAUDE.md",
   "app.py",

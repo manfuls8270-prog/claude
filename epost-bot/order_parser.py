@@ -155,7 +155,14 @@ def missing(order):
     return [label for k, label in need.items() if not order.get(k)]
 
 
+def clean(text):
+    """텔레그램·카톡에서 복사할 때 섞여 들어오는 특수 공백과 보이지 않는 글자를 정리합니다."""
+    text = re.sub(r"[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]", " ", text)
+    return re.sub(r"[\u200b-\u200d\u2060\ufeff]", "", text)
+
+
 def parse(text, products=(), default_item=""):
+    text = clean(text)
     orders = []
     for chunk in split_orders(text):
         o = parse_one(chunk, products)
