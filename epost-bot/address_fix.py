@@ -57,12 +57,29 @@ def _num(a):
 
 def _street(a):
     """건물번호를 뺀 앞부분"""
-    return re.sub(r"(산\s?)?\d+(?:-\d+)?(?:번지)?\s*$", "", (a or "").strip())
+    return re.sub(r"(산\s?)?\d+(?:-\d+)?(?:번지)?\s*$", "", (a or "").strip()).strip()
 
 
-def _candidates(key, base):
-    """검색 결과 후보 [(도로명주소, 지번주소, 우편번호)]"""
-    out = []
+def _log(line):
+    """주소 확인 과정을 '주소확인기록.txt' 에 남깁니다 (문제 생길 때 원인 찾기용, 최근 300줄)."""
+    try:
+        from pathlib import Path
+        p = Path(__file__).resolve().parent / "주소확인기록.txt"
+        old = p.read_text(encoding="utf-8").splitlines()[-300:] if p.exists() else []
+        p.write_text("\n".join(old + [line]) + "\n", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _candidates(key, base, max_calls=18):
+    """여러 방법으로 검색해서 후보 [(도로명주소, 지번주소, 우편번호)] 를 모읍니다.
+    1) 그대로  2) 장소(키워드) 검색  3) 도로 이름을 한 글자씩 줄여 검색
+    4) 주변에서 찾은 도로 이름 + 건물번호로 다시 검색  5) 뒤 낱말을 줄여 검색"""
+    out, seen_q, calls = [], set(), [0]
+    num = _num(base)
+    words = base.split()
+    road_i = len(words) - 2 if num and len(words) >= 3 else len(words) - 1
+    area, road_w = words[:road_i], words[road_i] if road_i >= 0 else ""
 
     def add_docs(docs):
         for d in docs:
@@ -73,25 +90,72 @@ def _candidates(key, base):
             elif d.get("road_address_name"):  # 키워드 검색 결과
                 out.append((d["road_address_name"], d.get("address_name", ""), ""))
 
-    add_docs(_get("address", key, query=base, analyze_type="similar", size=10))
-    if not out:
-        add_docs(_get("keyword", key, query=base, size=5))
+    def ask(kind, q, **kw):
+        if not q or (kind, q) in seen_q or calls[0] >= max_calls:
+            return
+        seen_q.add((kind, q))
+        calls[0] += 1
+        try:
+            docs = _get(kind, key, query=q, **kw)
+        except Exception as e:
+            if calls[0] == 1:
+                raise  # 첫 질문부터 실패 = 키/인터넷 문제
+            docs = []
+            _log(f"  ! {kind} '{q}' 실패: {e}")
+        _log(f"  {kind:7} '{q}' → {len(docs)}건")
+        add_docs(docs)
+
+    def good():
+        # 건물번호가 같고 도로 이름이 충분히 비슷한 후보가 있으면 그만 찾음
+        return any(num and _num(r) == num and _sim(_street(base), _street(r)) >= 0.7 for r, j, z in out)
+
+    _log(f"[확인] {base}")
+    ask("address", base, analyze_type="similar", size=10)
+    if not good():
+        ask("keyword", base, size=10)
+    # 도로 이름을 뒤에서 한 글자씩 줄여 검색 (동대고로 → 동대고 → 동대)
+    if not good() and road_w and len(road_w) >= 3:
+        stems = [road_w[:k] for k in range(len(road_w) - 1, 1, -1)]
+        if len(road_w) >= 4:
+            stems.append(road_w[1:])  # 앞 글자에 오타가 있을 때 (예: 공펑로 → 펑로)
+        for stem in stems:
+            ask("address", " ".join(area + [stem, num]).strip(), analyze_type="similar", size=10)
+            if good():
+                break
+            ask("keyword", " ".join(area + [stem]).strip(), size=15)
+            if good():
+                break
+            # 찾은 결과에서 도로 이름만 뽑아 '도로 이름 + 건물번호' 로 정확히 다시 검색
+            roads = []
+            for r, j, z in list(out):
+                st = _street(r)
+                if st and st not in roads and _sim(_street(base), st) >= 0.55:
+                    roads.append(st)
+            for st in sorted(roads, key=lambda x: -_sim(_street(base), x))[:3]:
+                if num:
+                    ask("address", f"{st} {num}", size=5)
+            if good():
+                break
     if not out:  # 뒤에서부터 한 낱말씩 줄여 가며 다시
-        words = base.split()
         for n in range(len(words) - 1, 1, -1):
-            add_docs(_get("address", key, query=" ".join(words[:n]), analyze_type="similar", size=10))
+            ask("address", " ".join(words[:n]), analyze_type="similar", size=10)
             if out:
                 break
     # 우편번호가 없는 후보는 도로명주소로 다시 조회
-    fixed = []
+    fixed, done = [], set()
     for road, jibun, zipc in out:
-        if not zipc:
+        if road in done:
+            continue
+        done.add(road)
+        if not zipc and calls[0] < max_calls + 6:
             try:
+                calls[0] += 1
                 docs = _get("address", key, query=road, size=1)
                 zipc = ((docs[0].get("road_address") or {}).get("zone_no", "")) if docs else ""
             except Exception:
                 pass
         fixed.append((road, jibun, zipc))
+    _log(f"  → 후보 {len(fixed)}개: " + " | ".join(r for r, j, z in fixed[:5]))
     return fixed
 
 
@@ -139,7 +203,7 @@ def check(order, key):
     second = next((sc for sc, r, j, z in scored[1:] if r != road), 0)
     same_num = bool(num) and num in (_num(road), _num(jibun))
     # 건물번호가 정확히 같고, 도로명(또는 동네 이름)이 충분히 비슷할 때만 자동으로 고침
-    confident = same_num and (best - 1) >= 0.7 and (best - second >= 0.05 or second < 1)
+    confident = same_num and (best - 1) >= 0.65 and (best - second >= 0.05 or second < 1)
     if not confident:
         order["addr_ok"] = False
         return f"⚠️ 주소가 확실하지 않아요: {base} → 후보 중에서 골라 주세요"
