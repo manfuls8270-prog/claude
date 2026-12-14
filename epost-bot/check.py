@@ -47,7 +47,10 @@ else:
         else:
             ok(f"토큰 읽음 ({shown}, {len(token)}글자)")
     ids = c.get("telegram", "allowed_chat_ids", fallback="").strip() if c.sections() else ""
-    print(f"  [-] 허용된 대화 번호: {ids or '(아직 없음 - 봇에게 말을 걸면 알려 줘요)'}")
+    if ":" in ids:
+        no("allowed_chat_ids 줄에 토큰이 들어가 있어요 → 토큰은 bot_token 줄로 옮기고, 이 줄은 비워 두세요")
+    else:
+        print(f"  [-] 허용된 대화 번호: {ids or '(아직 없음 - 봇에게 말을 걸면 알려 줘요)'}")
 
 print("\n4) 텔레그램 연결")
 if token:
