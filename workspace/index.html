@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Claude Works 작업 공간</title>
+<meta name="claude:search" content="앱 만들기 작업을 모아 두는 시작 페이지입니다. 진행 중인 앱 목록과 다음 할 일을 한눈에 볼 수 있습니다. 흰 바탕에 초록색 띠가 있는 깔끔한 대시보드 형태입니다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#07130d);--ink:light-dark(#0b0b10,#eef6f1);--g:#00a862;--mist:light-dark(#eafaf2,#0f2219);--mute:light-dark(#4a5550,#a9bdb2);--line:light-dark(#d9e4de,#1f3a2c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--g);color:#fff;padding:48px 20px 40px}
+.w{max-width:1000px;margin:0 auto}
+h1{font-size:clamp(32px,6vw,48px);line-height:1.1;margin:0 0 10px;font-weight:700}
+header p{margin:0;font-size:17px;opacity:.95}
+main{padding:32px 20px 56px}
+h2{font-size:22px;margin:32px 0 12px}
+.empty{background:var(--mist);border-radius:14px;padding:28px 22px;text-align:center}
+.empty b{display:block;font-size:20px;margin-bottom:6px}
+.empty span{color:var(--mute)}
+ol{padding:0;margin:0;list-style:none;display:grid;gap:10px}
+li{display:flex;gap:14px;align-items:flex-start;padding:14px 0;border-bottom:1px solid var(--line)}
+li i{flex:none;width:32px;height:32px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;background:var(--mist);color:var(--g)}
+li.done i{background:var(--g);color:#fff}
+li small{display:block;color:var(--mute);font-size:14px}
+.info{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px}
+.info div{border:1px solid var(--line);border-radius:12px;padding:16px}
+.info b{display:block;font-size:14px;color:var(--mute);font-weight:500}
+</style>
+</head>
+<body>
+<header><div class="w">
+<h1>Claude Works 작업 공간</h1>
+<p>여기서 만드는 앱을 모두 모아 둡니다. 클라우드에 저장돼 있어서 어디서든 열 수 있어요.</p>
+</div></header>
+<main class="w">
+<h2>만든 앱</h2>
+<div class="empty"><b>아직 만든 앱이 없어요</b><span>첫 번째 앱이 완성되면 여기에 링크가 생겨요.</span></div>
+
+<h2>진행 순서</h2>
+<ol>
+<li class="done"><i>✓</i><div>작업 공간 만들기<small>완료되었습니다.</small></div></li>
+<li><i>2</i><div>어떤 앱을 만들지 정하기<small>대화창에 만들고 싶은 앱을 한두 줄로 적어 주세요.</small></div></li>
+<li><i>3</i><div>기본 버전 만들어 보기<small>Claude가 먼저 만들고 링크를 드려요.</small></div></li>
+<li><i>4</i><div>써 보면서 고치기<small>마음에 안 드는 부분을 말로 알려 주시면 고쳐요.</small></div></li>
+</ol>
+
+<h2>저장 위치</h2>
+<div class="info">
+<div><b>클라우드 저장소</b>GitHub · claude 저장소</div>
+<div><b>내 컴퓨터로 옮길 곳</b>Desktop › torres › claude works</div>
+</div>
+</main>
+</body>
+</html>
