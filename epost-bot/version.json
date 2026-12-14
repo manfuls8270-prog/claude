@@ -1,6 +1,6 @@
 {
- "version": 15,
- "note": "주소 오타를 더 잘 찾아 자동 교정",
+ "version": 16,
+ "note": "틀린 주소 표시(확인 필요) + 색깔 설명",
  "files": [
   "CLAUDE.md",
   "address_fix.py",

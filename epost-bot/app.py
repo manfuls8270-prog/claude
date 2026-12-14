@@ -34,7 +34,7 @@ SAVE_DIR = HERE / "저장된주문"
 FONT = ("맑은 고딕", 11) if sys.platform == "win32" else ("TkDefaultFont", 11)
 
 FIELDS = [  # (키, 표 제목, 폭)
-    ("status", "상태", 70), ("name", "받는 분", 80), ("phone", "전화", 130), ("zip", "우편번호", 70),
+    ("status", "상태", 100), ("name", "받는 분", 80), ("phone", "전화", 130), ("zip", "우편번호", 70),
     ("address", "주소", 300), ("item", "상품", 110), ("qty", "수량", 45), ("memo", "메모", 140),
     ("tracking", "송장번호", 115), ("source", "들어온 곳", 75),
 ]
@@ -50,6 +50,7 @@ ACCENT, ACCENT_TX = "#d8432a", "#ffffff"
 OK_DOT = "#2f9e5b"
 SEL_BG, SEL_FG = "#fbe6e1", "#1b1b1d"
 BAD_BG, BAD_FG, BUSY_BG, BUSY_FG = "#fdf0ee", "#b3261e", "#fbf5e4", "#8a6400"
+FIX_BG, FIX_FG = "#fff1e0", "#b45309"
 
 
 # ───────────────────────── 설정 ─────────────────────────
@@ -353,6 +354,19 @@ class App:
         for txt, cmd in (("완료 정리", self.clear_done), ("다시 대기로", self.reset_selected),
                          ("삭제", self.delete_selected), ("고치기", self.edit_selected)):
             ttk.Button(th, text=txt, style="Small.TButton", command=cmd).pack(side="right", padx=(6, 0))
+        # 색깔 설명 줄
+        lg = tk.Frame(tcard, bg=CARD)
+        lg.pack(fill="x", padx=24, pady=(0, 10))
+        tk.Label(lg, text="색깔 설명", bg=CARD, fg=MUTE, font=(FONT[0], 9, "bold")).pack(side="left", padx=(0, 10))
+        for bg, fg, txt in ((BAD_BG, BAD_FG, "확인 필요 · 주소를 못 찾음/빠진 항목 (등록 안 됨)"),
+                            (FIX_BG, FIX_FG, "주소 자동 수정 · 맞는지 확인"),
+                            (BUSY_BG, BUSY_FG, "우체국 입력 중"),
+                            (CARD, DIM, "완료"),
+                            (CARD, TEXT, "출력 대기")):
+            sw = tk.Frame(lg, bg=bg, width=14, height=14, highlightbackground=fg if bg != CARD else LINE, highlightthickness=2)
+            sw.pack(side="left", padx=(0, 5))
+            sw.pack_propagate(False)
+            tk.Label(lg, text=txt, bg=CARD, fg=fg if fg != DIM else MUTE, font=(FONT[0], 9)).pack(side="left", padx=(0, 14))
         tf = tk.Frame(tcard, bg=CARD)
         tf.pack(fill="both", expand=True, padx=24, pady=(0, 22))
         self.tree = ttk.Treeview(tf, columns=[k for k, _, _ in FIELDS], show="headings", selectmode="extended")
@@ -365,6 +379,7 @@ class App:
         sb.pack(side="right", fill="y")
         self.tree.tag_configure("bad", background=BAD_BG, foreground=BAD_FG)
         self.tree.tag_configure("done", foreground=DIM)
+        self.tree.tag_configure("fixed", background=FIX_BG, foreground=FIX_FG)
         self.tree.tag_configure("busy", background=BUSY_BG, foreground=BUSY_FG)
         self.tree.tag_configure("odd", background=CARD)
         self.tree.tag_configure("even", background=ROW2)
@@ -478,8 +493,19 @@ class App:
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
         for i, o in enumerate(self.orders):
-            tag = "done" if o["status"] == "완료" else "busy" if o["status"] == "처리중" else "bad" if op.missing(o) else ("even" if i % 2 else "odd")
-            self.tree.insert("", "end", iid=o["id"], values=[o.get(k, "") for k, _, _ in FIELDS], tags=(tag,))
+            vals = {k: o.get(k, "") for k, _, _ in FIELDS}
+            if o["status"] == "완료":
+                tag = "done"
+            elif o["status"] == "처리중":
+                tag = "busy"
+            elif op.missing(o):
+                tag, vals["status"] = "bad", "⚠ 확인필요"
+            elif o.get("addr_orig") and not o.get("addr_confirmed"):
+                tag, vals["status"] = "fixed", "✏ 주소수정"
+                vals["memo"] = ((vals["memo"] + " · ") if vals["memo"] else "") + "원래: " + o["addr_orig"]
+            else:
+                tag = "even" if i % 2 else "odd"
+            self.tree.insert("", "end", iid=o["id"], values=[vals[k] for k, _, _ in FIELDS], tags=(tag,))
         w = sum(o["status"] == "대기" for o in self.orders)
         d = sum(o["status"] == "완료" for o in self.orders)
         for k, v in (("wait", w), ("done", d), ("all", len(self.orders))):
@@ -552,6 +578,7 @@ class App:
             before = o.get("address", "")
             for k, e in ents.items():
                 o[k] = e.get().strip()
+            o["addr_confirmed"] = True  # 사람이 확인했으니 주황 표시 끔
             if win._picked:
                 o["addr_ok"] = True
                 o.pop("addr_cands", None)
@@ -677,7 +704,7 @@ class App:
                     fixed = sum(1 for o in m[1] if o.get("addr_orig"))
                     msg = f"{m[2]}로 주문 {len(m[1])}건이 들어왔어요."
                     if fixed:
-                        msg += f" 주소 {fixed}건은 바르게 고쳤어요."
+                        msg += f" 주소 {fixed}건은 자동으로 고쳤어요(주황색 줄 — 맞는지 확인)."
                     if bad:
                         msg += f" 빨간 줄 {bad}건은 확인이 필요해요. 두 번 눌러 고쳐 주세요."
                     err = next((o["addr_err"] for o in m[1] if o.get("addr_err")), "")

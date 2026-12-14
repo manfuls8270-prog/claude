@@ -216,7 +216,7 @@ def check(order, key):
     if changed:
         order["addr_orig"] = order["address"]
         order["address"] = new_addr
-        return f"✏️ 주소를 고쳤어요: {base} → {road} ({zipc})"
+        return f"✏️ 주소를 자동으로 고쳤어요 (확인 필요): {base} → {road} ({zipc})"
     if road and _norm(base) == _norm(jibun):  # 지번 주소였으면 도로명으로 바꿔 둠(우체국 검색이 더 잘 됨)
         order["address"] = new_addr
     return ""
