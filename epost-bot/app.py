@@ -11,6 +11,7 @@ import configparser
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -54,7 +55,7 @@ def load_config():
     g = lambda s, k, d="": c.get(s, k, fallback=d).strip()
     return {
         "token": g("telegram", "bot_token"),
-        "allowed": {x.strip() for x in g("telegram", "allowed_chat_ids").split(",") if x.strip()},
+        "allowed": set(re.findall(r"-?\d+", g("telegram", "allowed_chat_ids"))),
         "sender": {
             "name": g("sender", "name"), "phone": g("sender", "phone"),
             "zip": g("sender", "zip"), "address": g("sender", "address"),
