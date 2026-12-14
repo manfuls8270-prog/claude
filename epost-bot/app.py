@@ -61,6 +61,15 @@ def load_config():
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp949", errors="replace")  # 메모장이 ANSI 로 저장한 경우
+    if "[address]" not in text:  # 새 기능 설정 칸을 기존 config.ini 에 덧붙임
+        add = ("\n[address]\n; 주소 오타 확인·우편번호 찾기 (카카오 지도, 무료). 사용설명서의 '카카오 키 받기' 참고.\n"
+               "kakao_rest_key =\n")
+        try:
+            with open(CONFIG, "a", encoding="utf-8") as f:
+                f.write(add)
+            text += add
+        except Exception:
+            pass
     c = configparser.ConfigParser(strict=False)
     c.read_string(text)
     g = lambda s, k, d="": c.get(s, k, fallback=d).strip()

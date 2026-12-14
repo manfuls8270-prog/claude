@@ -1,5 +1,5 @@
 {
- "version": 11,
+ "version": 12,
  "note": "주소 오타 확인·우편번호 자동 입력 (카카오)",
  "files": [
   "CLAUDE.md",
