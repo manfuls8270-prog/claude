@@ -1,0 +1,5 @@
+config.ini
+browser_profile/
+orders.json
+저장된주문/
+__pycache__/
