@@ -15,11 +15,14 @@
 - `check.py` / `점검하기.bat`: 설치·설정·텔레그램 연결 점검.
 - `설치하기.bat`, `실행하기.bat`(pyw app.py), `녹화하기.bat`(playwright codegen).
 
+- 표 색깔: 빨강=확인필요(missing), 주황=주소 자동수정(addr_orig 있고 addr_confirmed 없음, 편집창 저장 시 해제), 노랑=처리중, 회색=완료. 표 위에 색깔 설명 줄.
+
 ## 현재 상태 (완료)
 - 파이썬 3.14, 부품 설치 완료. 텔레그램 봇 @songjang_print_auto_bot 연결 완료.
 - 단체방 "프린터 송장 출력방" 등록 완료. 단체방에서는 전화번호나 주소가 있는 글만 주문으로 받음.
 
 ## 다음 할 일
+0. (v16, 2026-12-14) 카카오 주소 자동 교정·주황 표시를 사용자 PC에서 실제로 확인.
 1. **우체국 사이트 자동 입력 완성**: 사용자가 출력 순서를 알려 주기로 함(화면 캡처 + 설명, 또는 `녹화하기.bat`).
    그걸로 `epost_steps.py` 의 is_logged_in / login / wait_for_login / register_and_print 를 채우고 READY = True.
    로그인은 아이디/비번 방식. 버튼은 화면 글자 기준(get_by_role / get_by_text)으로 찾을 것.
