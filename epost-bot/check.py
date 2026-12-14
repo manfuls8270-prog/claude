@@ -73,7 +73,9 @@ else:
 print("\n5) 주소 확인 (카카오)")
 kkey = ""
 try:
-    kkey = c.get("address", "kakao_rest_key", fallback="").strip()
+    kkey = c.get("address", "kakao_rest_key", fallback="").strip() or next(
+        (c.get(sec, "kakao_rest_key").strip() for sec in c.sections()
+         if c.get(sec, "kakao_rest_key", fallback="").strip()), "")
 except Exception:
     pass
 if not kkey:

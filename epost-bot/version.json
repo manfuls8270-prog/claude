@@ -1,6 +1,6 @@
 {
- "version": 12,
- "note": "주소 오타 확인·우편번호 자동 입력 (카카오)",
+ "version": 13,
+ "note": "카카오 키를 어느 칸에 넣어도 인식",
  "files": [
   "CLAUDE.md",
   "address_fix.py",

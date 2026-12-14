@@ -89,7 +89,9 @@ def load_config():
         "user_id": g("epost", "user_id"),
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
-        "kakao": g("address", "kakao_rest_key"),
+        "kakao": g("address", "kakao_rest_key") or next(
+            (c.get(sec, "kakao_rest_key").strip() for sec in c.sections()
+             if c.get(sec, "kakao_rest_key", fallback="").strip()), ""),  # 다른 칸에 넣어도 찾음
     }
 
 
