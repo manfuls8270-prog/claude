@@ -1,6 +1,6 @@
 {
- "version": 2,
- "note": "업데이트 버튼 추가",
+ "version": 3,
+ "note": "바탕화면 바로가기 자동 생성",
  "files": [
   "CLAUDE.md",
   "app.py",
