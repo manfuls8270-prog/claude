@@ -1,6 +1,6 @@
 {
- "version": 5,
- "note": "녹화할 때마다 따로 저장",
+ "version": 6,
+ "note": "[1] 받는 분: 같은 형식도 읽기",
  "files": [
   "CLAUDE.md",
   "app.py",

@@ -41,10 +41,22 @@ def split_orders(text):
     return [p.strip() for p in parts if p.strip()]
 
 
+# 줄 앞의 번호·기호 ([1], 1., -, ·, •, ▶, 이모지 등)
+LEAD = re.compile(r"^\s*(?:\[\d+\]|\(\d+\)|\d+[.)]|[-*·•▶▷►✔✅📦⚠️❗❓]+)\s*")
+
+
+def strip_lead(line):
+    prev = None
+    while prev != line:
+        prev, line = line, LEAD.sub("", line, count=1)
+    return line
+
+
 def parse_labeled(text):
     """'이름: 홍길동' 처럼 제목이 붙은 형식을 읽습니다."""
     out = {}
     for line in text.splitlines():
+        line = strip_lead(line)
         m = re.match(r"\s*([^:：]{1,10})\s*[:：]\s*(.+)", line)
         if not m:
             continue
@@ -62,7 +74,7 @@ def parse_one(text, products=()):
 
     rest = text
     if lab:  # 제목이 붙은 줄은 지우고 남은 글만 더 살펴봅니다
-        rest = "\n".join(l for l in text.splitlines() if not re.match(r"\s*[^:：]{1,10}\s*[:：]", l))
+        rest = "\n".join(l for l in text.splitlines() if not re.match(r"\s*[^:：]{1,10}\s*[:：]", strip_lead(l)))
 
     # 전화번호
     if order["phone"]:
