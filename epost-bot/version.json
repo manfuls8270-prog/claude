@@ -1,6 +1,6 @@
 {
- "version": 7,
- "note": "텔레그램 특수 공백 처리 (이름 인식 개선)",
+ "version": 8,
+ "note": "녹화보내기: 비밀번호 자동 가림",
  "files": [
   "CLAUDE.md",
   "app.py",
@@ -11,8 +11,10 @@
   "order_parser.py",
   "record.py",
   "requirements.txt",
+  "share_recording.py",
   "shortcut.py",
   "updater.py",
+  "녹화보내기.bat",
   "녹화하기.bat",
   "바로가기만들기.bat",
   "사용설명서.md",
