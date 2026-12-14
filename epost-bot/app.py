@@ -40,12 +40,15 @@ FIELDS = [  # (키, 표 제목, 폭)
 EDITABLE = ["name", "phone", "zip", "address", "item", "qty", "memo"]
 LABEL = dict((k, t) for k, t, _ in FIELDS)
 
-# 색 (어두운 화면 + 라임색 포인트)
-BG, BAR = "#0c0c0f", "#08080a"
-CARD, CARD2, ROW2, LINE = "#141418", "#1c1c22", "#17171c", "#2a2a33"
-TEXT, MUTE, DIM = "#f3f3f5", "#8d8d99", "#55555f"
-ACCENT, ACCENT_HI, ACCENT_DN, ACCENT_TX = "#cdfb3c", "#dcff6e", "#a9d424", "#0c0c0f"
-SEL_BG, BAD_BG, BAD_FG, BUSY_BG = "#26300e", "#2a1416", "#ff8f8f", "#22260f"
+# 색 (따뜻한 흰 바탕 · 먹색 · 토마토색 포인트)
+BG, BAR = "#f6f5f1", "#efede7"
+CARD, CARD2, ROW2, LINE = "#ffffff", "#f3f2ee", "#faf9f6", "#e4e1d9"
+TEXT, MUTE, DIM = "#1b1b1d", "#77746d", "#b3b0a8"
+INK, INK_HI, INK_DN = "#1c1c1e", "#333336", "#000000"
+ACCENT, ACCENT_TX = "#d8432a", "#ffffff"
+OK_DOT = "#2f9e5b"
+SEL_BG, SEL_FG = "#fbe6e1", "#1b1b1d"
+BAD_BG, BAD_FG, BUSY_BG, BUSY_FG = "#fdf0ee", "#b3261e", "#fbf5e4", "#8a6400"
 
 
 # ───────────────────────── 설정 ─────────────────────────
@@ -251,44 +254,57 @@ class App:
 
         # ── 머리 ──
         head = tk.Frame(root, bg=BG)
-        head.pack(fill="x", padx=28, pady=(22, 14))
-        tk.Label(head, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 24, "bold")).pack(side="left")
-        tk.Label(head, text="  텔레그램 주문 → 우체국 계약소포", bg=BG, fg=MUTE, font=(FONT[0], 12)).pack(side="left", pady=(10, 0))
-        self.tg_label = tk.Label(head, text="●  텔레그램 꺼짐", bg=CARD2, fg=MUTE, font=(FONT[0], 10, "bold"), padx=14, pady=6)
-        self.tg_label.pack(side="right")
-        self.count = tk.Label(head, text="", bg=BG, fg=TEXT, font=(FONT[0], 11, "bold"), padx=16)
-        self.count.pack(side="right")
+        head.pack(fill="x", padx=36, pady=(28, 20))
+        left = tk.Frame(head, bg=BG)
+        left.pack(side="left")
+        tk.Label(left, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 22, "bold")).pack(anchor="w")
+        tk.Label(left, text="텔레그램 주문을 우체국 계약소포로", bg=BG, fg=MUTE, font=(FONT[0], 11)).pack(anchor="w", pady=(2, 0))
+        right = tk.Frame(head, bg=BG)
+        right.pack(side="right")
+        self.stats = {}
+        for key, label in (("wait", "출력 대기"), ("done", "완료"), ("all", "전체")):
+            box = tk.Frame(right, bg=BG)
+            box.pack(side="left", padx=(0, 30))
+            num = tk.Label(box, text="0", bg=BG, fg=ACCENT if key == "wait" else TEXT, font=(FONT[0], 22, "bold"))
+            num.pack(anchor="e")
+            tk.Label(box, text=label, bg=BG, fg=MUTE, font=(FONT[0], 9)).pack(anchor="e")
+            self.stats[key] = num
+        self.tg_label = tk.Label(right, text="○  텔레그램 꺼짐", bg=CARD, fg=MUTE, font=(FONT[0], 10),
+                                 padx=16, pady=8, highlightbackground=LINE, highlightthickness=1)
+        self.tg_label.pack(side="left", padx=(6, 0))
+        self.count = tk.Label(root)  # (예전 코드 호환용, 화면에는 안 보임)
+        tk.Frame(root, bg=LINE, height=1).pack(fill="x", padx=36)
 
         # ── 붙여넣기 카드 ──
-        card = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightthickness=1)
-        card.pack(fill="x", padx=28)
-        tk.Label(card, text="주문 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w", padx=20, pady=(16, 2))
+        card = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightcolor=LINE, highlightthickness=1)
+        card.pack(fill="x", padx=36, pady=(20, 0))
+        tk.Label(card, text="주문 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(anchor="w", padx=24, pady=(20, 2))
         tk.Label(card, text="텔레그램에서 복사한 주문을 붙여넣고 Ctrl+Enter. 여러 건은 빈 줄로 나눠요.",
-                 bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(anchor="w", padx=20)
-        self.paste = tk.Text(card, height=6, wrap="word", font=FONT, undo=True, bg=CARD2, fg=TEXT,
+                 bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(anchor="w", padx=24)
+        self.paste = tk.Text(card, height=5, wrap="word", font=FONT, undo=True, bg=CARD2, fg=TEXT,
                              insertbackground=ACCENT, relief="flat", padx=14, pady=12,
-                             highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT,
-                             selectbackground="#3d4a12", selectforeground=TEXT)
-        self.paste.pack(fill="x", padx=20, pady=(10, 12))
+                             highlightthickness=1, highlightbackground=LINE, highlightcolor=INK,
+                             selectbackground=SEL_BG, selectforeground=TEXT)
+        self.paste.pack(fill="x", padx=24, pady=(12, 14))
         self.paste.bind("<Control-Return>", lambda e: (self.read_paste(), "break")[1])
         row = tk.Frame(card, bg=CARD)
-        row.pack(fill="x", padx=20, pady=(0, 16))
-        ttk.Button(row, text="주문 읽기", style="Accent.TButton", command=self.read_paste).pack(side="left")
-        ttk.Button(row, text="비우기", style="Ghost.TButton",
+        row.pack(fill="x", padx=24, pady=(0, 20))
+        ttk.Button(row, text="주문 읽기", style="Ink.TButton", command=self.read_paste).pack(side="left")
+        ttk.Button(row, text="비우기", style="Small.TButton",
                    command=lambda: self.paste.delete("1.0", "end")).pack(side="left", padx=8)
 
         # ── 주문 표 카드 ──
-        tcard = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightthickness=1)
-        tcard.pack(fill="both", expand=True, padx=28, pady=14)
+        tcard = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightcolor=LINE, highlightthickness=1)
+        tcard.pack(fill="both", expand=True, padx=36, pady=16)
         th = tk.Frame(tcard, bg=CARD)
-        th.pack(fill="x", padx=20, pady=(16, 10))
-        tk.Label(th, text="주문 목록", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(side="left")
+        th.pack(fill="x", padx=24, pady=(20, 12))
+        tk.Label(th, text="주문 목록", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(side="left")
         tk.Label(th, text="   두 번 눌러 고치기 · Delete 로 지우기", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="left", pady=(3, 0))
         for txt, cmd in (("완료 정리", self.clear_done), ("다시 대기로", self.reset_selected),
                          ("삭제", self.delete_selected), ("고치기", self.edit_selected)):
             ttk.Button(th, text=txt, style="Small.TButton", command=cmd).pack(side="right", padx=(6, 0))
         tf = tk.Frame(tcard, bg=CARD)
-        tf.pack(fill="both", expand=True, padx=20, pady=(0, 18))
+        tf.pack(fill="both", expand=True, padx=24, pady=(0, 22))
         self.tree = ttk.Treeview(tf, columns=[k for k, _, _ in FIELDS], show="headings", selectmode="extended")
         for k, t, w in FIELDS:
             self.tree.heading(k, text=t, anchor="w")
@@ -299,7 +315,7 @@ class App:
         sb.pack(side="right", fill="y")
         self.tree.tag_configure("bad", background=BAD_BG, foreground=BAD_FG)
         self.tree.tag_configure("done", foreground=DIM)
-        self.tree.tag_configure("busy", background=BUSY_BG, foreground=ACCENT)
+        self.tree.tag_configure("busy", background=BUSY_BG, foreground=BUSY_FG)
         self.tree.tag_configure("odd", background=CARD)
         self.tree.tag_configure("even", background=ROW2)
         self.tree.bind("<Double-1>", lambda e: self.edit_selected())
@@ -307,15 +323,15 @@ class App:
 
         # ── 아래 실행 줄 ──
         bot = tk.Frame(root, bg=BG)
-        ttk.Button(bot, text="우체국 등록 시작  →", style="Big.Accent.TButton", command=self.print_waiting).pack(side="left")
+        ttk.Button(bot, text="우체국 등록 시작   →", style="Big.Accent.TButton", command=self.print_waiting).pack(side="left")
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         self.up_btn = ttk.Button(bot, text="업데이트", style="Ghost.TButton", command=self.do_update)
         self.up_btn.pack(side="right", padx=8)
         ttk.Button(bot, text="엑셀 저장", style="Ghost.TButton", command=self.export).pack(side="right")
-        self.status = tk.Label(root, text="준비됐어요.", bg=BAR, fg=MUTE, anchor="w", padx=28, pady=8, font=(FONT[0], 10))
+        self.status = tk.Label(root, text="준비됐어요.", bg=BAR, fg=MUTE, anchor="w", padx=36, pady=9, font=(FONT[0], 10))
         # 창이 작아져도 아래 버튼 줄이 항상 보이도록, 표보다 먼저 자리를 잡아 둡니다
         self.status.pack(fill="x", side="bottom", before=tcard)
-        bot.pack(fill="x", side="bottom", padx=28, pady=(0, 14), before=tcard)
+        bot.pack(fill="x", side="bottom", padx=36, pady=(0, 18), before=tcard)
 
         self.worker = Worker(self.cfg, self.ui_q)
         self.worker.start()
@@ -337,30 +353,28 @@ class App:
             pass
         st.configure(".", background=BG, foreground=TEXT, font=FONT)
         st.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT,
-                     bordercolor=CARD, borderwidth=0, rowheight=34, font=FONT)
-        st.map("Treeview", background=[("selected", SEL_BG)], foreground=[("selected", ACCENT)])
-        st.configure("Treeview.Heading", background=CARD2, foreground=MUTE, relief="flat",
-                     font=(FONT[0], 10, "bold"), padding=(8, 8), borderwidth=0)
-        st.map("Treeview.Heading", background=[("active", LINE)])
+                     bordercolor=CARD, borderwidth=0, rowheight=38, font=FONT)
+        st.map("Treeview", background=[("selected", SEL_BG)], foreground=[("selected", SEL_FG)])
+        st.configure("Treeview.Heading", background=CARD, foreground=MUTE, relief="flat",
+                     font=(FONT[0], 9, "bold"), padding=(8, 10), borderwidth=0,
+                     bordercolor=LINE, lightcolor=CARD, darkcolor=LINE)
+        st.map("Treeview.Heading", background=[("active", CARD2)])
         st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
-        st.configure("Vertical.TScrollbar", background=CARD2, troughcolor=CARD, bordercolor=CARD,
-                     arrowcolor=MUTE, lightcolor=CARD2, darkcolor=CARD2, gripcount=0)
-        base = dict(relief="flat", borderwidth=0, focusthickness=0, focuscolor=ACCENT)
-        st.configure("Accent.TButton", background=ACCENT, foreground=ACCENT_TX,
-                     font=(FONT[0], 11, "bold"), padding=(22, 10), **base)
-        st.map("Accent.TButton", background=[("pressed", ACCENT_DN), ("active", ACCENT_HI)])
-        st.configure("Big.Accent.TButton", background=ACCENT, foreground=ACCENT_TX,
-                     font=(FONT[0], 14, "bold"), padding=(30, 14), **base)
-        st.map("Big.Accent.TButton", background=[("pressed", ACCENT_DN), ("active", ACCENT_HI)])
-        st.configure("Ghost.TButton", background=CARD2, foreground=TEXT,
-                     font=(FONT[0], 10, "bold"), padding=(18, 10), **base)
-        st.map("Ghost.TButton", background=[("pressed", LINE), ("active", LINE)],
-               foreground=[("disabled", DIM)])
-        st.configure("Small.TButton", background=CARD2, foreground=MUTE,
-                     font=(FONT[0], 10), padding=(12, 6), **base)
-        st.map("Small.TButton", background=[("active", LINE)], foreground=[("active", TEXT)])
+        st.configure("Vertical.TScrollbar", background=LINE, troughcolor=CARD, bordercolor=CARD,
+                     arrowcolor=MUTE, lightcolor=LINE, darkcolor=LINE, gripcount=0, arrowsize=12)
+        base = dict(relief="flat", borderwidth=1, focusthickness=0, focuscolor=CARD)
+        def btn(name, bg, fg, hi, dn, size, pad, border=None, bold=True):
+            st.configure(name, background=bg, foreground=fg, font=(FONT[0], size, "bold" if bold else "normal"),
+                         padding=pad, bordercolor=border or bg, lightcolor=border or bg, darkcolor=border or bg, **base)
+            st.map(name, background=[("pressed", dn), ("active", hi)],
+                   bordercolor=[("active", border or hi)], foreground=[("disabled", DIM)])
+        btn("Big.Accent.TButton", ACCENT, ACCENT_TX, "#e2563d", "#b93520", 13, (30, 13))
+        btn("Ink.TButton", INK, "#ffffff", INK_HI, INK_DN, 11, (24, 10))
+        btn("Ghost.TButton", CARD, TEXT, CARD2, LINE, 10, (18, 10), border=LINE)
+        btn("Small.TButton", CARD2, TEXT, LINE, DIM, 10, (14, 6), bold=False)
+        btn("Accent.TButton", INK, "#ffffff", INK_HI, INK_DN, 11, (22, 10))
         st.configure("TLabel", background=BG, foreground=TEXT)
-        st.configure("TEntry", fieldbackground=CARD2, foreground=TEXT, insertcolor=ACCENT,
+        st.configure("TEntry", fieldbackground=CARD, foreground=TEXT, insertcolor=TEXT,
                      bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, padding=8)
 
     # 저장/불러오기
@@ -411,7 +425,8 @@ class App:
             self.tree.insert("", "end", iid=o["id"], values=[o.get(k, "") for k, _, _ in FIELDS], tags=(tag,))
         w = sum(o["status"] == "대기" for o in self.orders)
         d = sum(o["status"] == "완료" for o in self.orders)
-        self.count.config(text=f"대기 {w}    완료 {d}    전체 {len(self.orders)}")
+        for k, v in (("wait", w), ("done", d), ("all", len(self.orders))):
+            self.stats[k].config(text=str(v))
 
     def selected(self):
         ids = set(self.tree.selection())
@@ -464,7 +479,7 @@ class App:
             self.refresh()
             win.destroy()
 
-        ttk.Button(win, text="저장", style="Accent.TButton", command=ok).grid(row=len(EDITABLE), column=1, sticky="e", padx=8, pady=8)
+        ttk.Button(win, text="저장", style="Ink.TButton", command=ok).grid(row=len(EDITABLE), column=1, sticky="e", padx=8, pady=8)
         win.bind("<Return>", ok)
         ents["name"].focus_set()
 
@@ -567,8 +582,8 @@ class App:
                 elif kind == "tg":
                     on = m[1].startswith("🟢")
                     txt = m[1].replace("🟢 ", "").replace("❌ ", "")
-                    self.tg_label.config(text="●  " + txt, fg=ACCENT_TX if on else (BAD_FG if m[1].startswith("❌") else MUTE),
-                                         bg=ACCENT if on else CARD2)
+                    self.tg_label.config(text=("●  " if on else "○  ") + txt,
+                                         fg=OK_DOT if on else (BAD_FG if m[1].startswith("❌") else MUTE))
                 elif kind == "add":
                     self.add_orders(m[1], m[2])
                     self.say(f"텔레그램으로 주문 {len(m[1])}건이 들어왔어요.")
