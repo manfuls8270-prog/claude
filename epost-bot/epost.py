@@ -14,9 +14,12 @@ PROFILE = HERE / "browser_profile"
 
 
 class Epost:
-    def __init__(self, url, show_browser=True):
+    def __init__(self, url, show_browser=True, user_id="", password="", auto_login=False):
         self.url = url
         self.show = show_browser
+        self.user_id = user_id
+        self.password = password
+        self.auto_login = auto_login and bool(user_id and password)
         self._pw = None
         self._ctx = None
 
@@ -48,8 +51,12 @@ class Epost:
             raise NotReady()
         pg = self.page()
         if not epost_steps.is_logged_in(pg):
-            notify("🔐 우체국 로그인이 필요해요. 컴퓨터의 크롬 창에서 로그인해 주세요. (5분 기다릴게요)")
-            epost_steps.wait_for_login(pg, timeout_sec=300)
+            if self.auto_login:
+                notify("🔐 로그인이 풀려 있어서 자동으로 다시 로그인할게요.")
+                epost_steps.login(pg, self.user_id, self.password)
+            if not epost_steps.is_logged_in(pg):
+                notify("🔐 우체국 로그인이 필요해요. 컴퓨터의 크롬 창에서 로그인해 주세요. (5분 기다릴게요)")
+                epost_steps.wait_for_login(pg, timeout_sec=300)
             notify("✅ 로그인 확인했어요. 계속 진행할게요.")
         return epost_steps.register_and_print(pg, orders, sender)
 

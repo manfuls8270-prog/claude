@@ -14,6 +14,11 @@ def is_logged_in(page):
     raise NotImplementedError
 
 
+def login(page, user_id, password):
+    """아이디/비번 칸에 입력하고 로그인 버튼을 누릅니다."""
+    raise NotImplementedError
+
+
 def wait_for_login(page, timeout_sec=300):
     """사장님이 크롬 창에서 로그인할 때까지 기다립니다."""
     raise NotImplementedError
