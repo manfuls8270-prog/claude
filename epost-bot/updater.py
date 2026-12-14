@@ -8,7 +8,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BASE = "https://raw.githubusercontent.com/manfuls8270-prog/claude/claude/bold-mayer-982owf/epost-bot/"
-NEVER = {".shortcut_done", "config.ini", "orders.json", "오류기록.txt", "녹화결과.py"}
+NEVER = {".shortcut_done", "config.ini", "orders.json", "오류기록.txt", "녹화결과.py", "바로가기기록.txt"}
 
 
 def get(name):

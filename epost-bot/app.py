@@ -542,31 +542,14 @@ class App:
 
 def make_shortcut():
     """처음 한 번, 바탕화면에 '송장 출력' 바로가기를 만듭니다. (윈도우 전용)"""
-    mark = HERE / ".shortcut_done"
-    if sys.platform != "win32" or mark.exists():
+    if sys.platform != "win32" or (HERE / ".shortcut_done").exists():
         return
-    exe = sys.executable
-    if exe.lower().endswith("python.exe"):
-        exe = exe[:-10] + "pythonw.exe"
-    q = lambda x: str(x).replace("'", "''")
-    ps = (
-        "$d=[Environment]::GetFolderPath('Desktop');"
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d '송장 출력.lnk'));"
-        f"$s.TargetPath='{q(exe)}';"
-        f"$s.Arguments='\"{q(HERE / 'app.py')}\"';"
-        f"$s.WorkingDirectory='{q(HERE)}';"
-        "$s.Description='우체국 송장 자동 출력';"
-        "$s.Save()"
-    )
     try:
-        import base64
-        enc = base64.b64encode(ps.encode("utf-16-le")).decode()
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc],
-                           capture_output=True, creationflags=0x08000000, timeout=30)
-        if r.returncode == 0:
-            mark.write_text("ok", encoding="utf-8")
+        import shortcut
+        ok, msg = shortcut.make()
+        (HERE / "바로가기기록.txt").write_text(("성공: " if ok else "실패: ") + msg, encoding="utf-8")
     except Exception:
-        pass
+        (HERE / "바로가기기록.txt").write_text(traceback.format_exc(), encoding="utf-8")
 
 
 def single_instance():

@@ -1,6 +1,6 @@
 {
- "version": 3,
- "note": "바탕화면 바로가기 자동 생성",
+ "version": 4,
+ "note": "바로가기 만들기 도구 추가",
  "files": [
   "CLAUDE.md",
   "app.py",
@@ -10,8 +10,10 @@
   "epost_steps.py",
   "order_parser.py",
   "requirements.txt",
+  "shortcut.py",
   "updater.py",
   "녹화하기.bat",
+  "바로가기만들기.bat",
   "사용설명서.md",
   "설치하기.bat",
   "실행하기.bat",
