@@ -70,4 +70,24 @@ if token:
 else:
     no("토큰이 없어서 건너뜀")
 
+print("\n5) 주소 확인 (카카오)")
+kkey = ""
+try:
+    kkey = c.get("address", "kakao_rest_key", fallback="").strip()
+except Exception:
+    pass
+if not kkey:
+    print("  [-] 카카오 키 없음 (주소 오타 확인을 쓰려면 사용설명서의 '카카오 키 받기')")
+else:
+    try:
+        import address_fix
+        docs = address_fix._get("address", kkey, query="세종대로 110")
+        ok(f"카카오 주소 검색 성공 ({len(docs)}건)") if docs else no("카카오가 결과를 주지 않았어요")
+    except Exception as e:
+        msg = str(e)
+        if "401" in msg or "403" in msg:
+            no("카카오 키가 올바르지 않거나 '카카오맵' 사용 설정이 꺼져 있어요")
+        else:
+            no(f"카카오에 접속하지 못했어요: {e.__class__.__name__}")
+
 print("\n점검 끝. 이 창을 캡처해서 Claude 에게 보여 주세요. (토큰은 가려져 있어요)\n")

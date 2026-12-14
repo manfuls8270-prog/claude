@@ -38,11 +38,26 @@ def _sim(a, b):
 
 
 def split_base(addr):
-    """기본 주소(도로명+번호 또는 지번)와 상세주소(동·호·층 등)를 나눕니다."""
+    """기본 주소(… 도로명 건물번호 / … 리·동 번지)와 상세주소(동·호·층 등)를 나눕니다.
+    도로명에 오타가 있어도 되도록 '세 번째 낱말 이후 처음 나오는 숫자 낱말' 을 건물번호로 봅니다."""
     addr = re.sub(r"\s+", " ", addr or "").strip()
-    m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?:\s*,?\s*(.*))?$", addr) or \
-        re.match(r"(.*?\d+(?:-\d+)?(?:번지)?)(?:\s*,?\s*(.*))?$", addr)
+    words = addr.split(" ")
+    for i, w in enumerate(words):
+        if i >= 2 and re.fullmatch(r"(산\s?)?\d+(-\d+)?(번지)?,?", w):
+            return " ".join(words[:i + 1]).rstrip(","), " ".join(words[i + 1:]).strip(" ,")
+    m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?:\s*,?\s*(.*))?$", addr)
     return (m.group(1).strip(), (m.group(2) or "").strip()) if m else (addr, "")
+
+
+def _num(a):
+    """주소 끝의 건물번호/번지 (예: '14', '10-2')"""
+    m = re.search(r"(\d+(?:-\d+)?)(?:번지)?\s*$", (a or "").strip())
+    return m.group(1) if m else ""
+
+
+def _street(a):
+    """건물번호를 뺀 앞부분"""
+    return re.sub(r"(산\s?)?\d+(?:-\d+)?(?:번지)?\s*$", "", (a or "").strip())
 
 
 def _candidates(key, base):
@@ -95,15 +110,32 @@ def check(order, key):
         return f"주소 확인을 못 했어요 (인터넷/키 확인): {e.__class__.__name__}"
     if not cands:
         order["addr_ok"] = False
+        order["addr_cands"] = []
         return f"⚠️ 주소를 찾지 못했어요: {base}"
-    scored = sorted(((max(_sim(base, r), _sim(base, j)), r, j, z) for r, j, z in cands), reverse=True)
+    num = _num(base)
+
+    def score(r, j):
+        # 건물번호가 같은지 + 앞부분이 얼마나 비슷한지
+        best = 0
+        for c in (r, j):
+            same = 1 if (num and _num(c) == num) else 0
+            best = max(best, same + _sim(_street(base), _street(c)))
+        return best
+    scored = sorted(((score(r, j), r, j, z) for r, j, z in cands), key=lambda x: -x[0])
+    uniq = []
+    for sc, r, j, z in scored:  # 같은 주소 중복 제거, 최대 6개
+        if r not in [u[0] for u in uniq]:
+            uniq.append((r, z))
+    order["addr_cands"] = [[(r + (" " + detail if detail else "")).strip(), z] for r, z in uniq[:6]]
     best, road, jibun, zipc = scored[0]
-    second = scored[1][0] if len(scored) > 1 and scored[1][1] != road else 0
-    confident = best >= 0.75 or (best >= 0.6 and best - second >= 0.15)
+    second = next((sc for sc, r, j, z in scored[1:] if r != road), 0)
+    same_num = bool(num) and num in (_num(road), _num(jibun))
+    # 건물번호가 정확히 같고, 도로명(또는 동네 이름)이 충분히 비슷할 때만 자동으로 고침
+    confident = same_num and (best - 1) >= 0.7 and (best - second >= 0.05 or second < 1)
     if not confident:
         order["addr_ok"] = False
-        order["addr_hint"] = road
-        return f"⚠️ 주소가 확실하지 않아요: {base}\n   혹시 → {road} ?"
+        return f"⚠️ 주소가 확실하지 않아요: {base} → 후보 중에서 골라 주세요"
+    order.pop("addr_cands", None)
     new_addr = (road + (" " + detail if detail else "")).strip()
     changed = _norm(base) != _norm(road) and _norm(base) != _norm(jibun)
     order["addr_ok"] = True
@@ -125,3 +157,15 @@ def check_all(orders, key):
         if n:
             notes.append(f"[{i}] {n}" if len(orders) > 1 else n)
     return notes
+
+
+def pick(order, idx):
+    """후보 중 하나를 고릅니다."""
+    cands = order.get("addr_cands") or []
+    if not (0 <= idx < len(cands)):
+        return False
+    addr, zipc = cands[idx]
+    order.setdefault("addr_orig", order.get("address", ""))
+    order["address"], order["zip"], order["addr_ok"] = addr, zipc, True
+    order.pop("addr_cands", None)
+    return True

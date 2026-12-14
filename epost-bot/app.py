@@ -24,6 +24,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+import address_fix as af
 import order_parser as op
 
 HERE = Path(__file__).resolve().parent
@@ -79,6 +80,7 @@ def load_config():
         "user_id": g("epost", "user_id"),
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
+        "kakao": g("address", "kakao_rest_key"),
     }
 
 
@@ -119,13 +121,16 @@ class Telegram(threading.Thread):
             self.ui_q.put(("tg", "❌ 텔레그램에 연결하지 못했어요 (인터넷 확인)"))
         while True:
             try:
-                params = {"timeout": 30, "allowed_updates": json.dumps(["message"])}
+                params = {"timeout": 30, "allowed_updates": json.dumps(["message", "callback_query"])}
                 if self.offset:
                     params["offset"] = self.offset
                 res = self.call("getUpdates", **params)
                 for u in res.get("result", []):
                     self.offset = u["update_id"] + 1
-                    self.handle(u.get("message") or {})
+                    if u.get("callback_query"):
+                        self.handle_button(u["callback_query"])
+                    else:
+                        self.handle(u.get("message") or {})
             except Exception:
                 time.sleep(5)
 
@@ -161,8 +166,14 @@ class Telegram(threading.Thread):
             if not orders:
                 self.send(cid, "주문 내용을 찾지 못했어요.")
                 return
+            for o in orders:
+                o["id"] = f"{time.time_ns()}"
+                time.sleep(0.001)
+            notes = af.check_all(orders, self.cfg.get("kakao"))
             self.ui_q.put(("add", orders, "텔레그램"))
             lines = [f"📦 주문 {len(orders)}건 받았어요.\n"]
+            if notes:
+                lines += notes + [""]
             for i, o in enumerate(orders, 1):
                 lines.append(op.describe(o, i))
                 miss = op.missing(o)
@@ -171,6 +182,34 @@ class Telegram(threading.Thread):
                 lines.append("")
             lines.append("출력하려면 '출력' 이라고 보내 주세요.")
             self.send(cid, "\n".join(lines))
+            for o in orders:
+                if o.get("addr_cands"):
+                    self.ask_address(cid, o)
+
+    def ask_address(self, cid, o):
+        """주소 후보를 버튼으로 보여 줍니다."""
+        rows = [[{"text": f"{a}  ({z})" if z else a, "callback_data": f"a|{o['id']}|{i}"}]
+                for i, (a, z) in enumerate(o["addr_cands"])]
+        rows.append([{"text": "❌ 모두 아님 (컴퓨터에서 고칠게요)", "callback_data": f"a|{o['id']}|-1"}])
+        try:
+            self.call("sendMessage", chat_id=cid,
+                      text=f"📍 {o['name']} 님 주소를 골라 주세요\n입력된 주소: {o.get('addr_orig') or o['address']}",
+                      reply_markup=json.dumps({"inline_keyboard": rows}))
+        except Exception:
+            pass
+
+    def handle_button(self, cq):
+        data = cq.get("data") or ""
+        msg = cq.get("message") or {}
+        cid = str((msg.get("chat") or {}).get("id", ""))
+        try:
+            self.call("answerCallbackQuery", callback_query_id=cq.get("id"))
+        except Exception:
+            pass
+        if cid not in self.allowed or not data.startswith("a|"):
+            return
+        _, oid, idx = data.split("|")
+        self.ui_q.put(("pick", oid, int(idx), cid, msg.get("message_id")))
 
 
 # ───────────────────────── 우체국 작업자 ─────────────────────────
@@ -398,7 +437,8 @@ class App:
     def add_orders(self, orders, source):
         now = datetime.now().strftime("%m/%d %H:%M")
         for o in orders:
-            o.update(id=f"{time.time_ns()}{len(self.orders)}", status="대기", tracking="", source=source, at=now)
+            o.setdefault("id", f"{time.time_ns()}{len(self.orders)}")
+            o.update(status="대기", tracking="", source=source, at=now)
             self.orders.append(o)
         self.save_orders()
         self.refresh()
@@ -412,10 +452,16 @@ class App:
         if not orders:
             self.say("주문을 찾지 못했어요.")
             return
-        self.add_orders(orders, "붙여넣기")
         self.paste.delete("1.0", "end")
-        bad = sum(1 for o in orders if op.missing(o))
-        self.say(f"주문 {len(orders)}건을 표에 넣었어요." + (f" 빨간 줄 {bad}건은 빠진 항목이 있어요. 두 번 눌러 고쳐 주세요." if bad else ""))
+        if self.cfg.get("kakao"):
+            self.say(f"주문 {len(orders)}건 주소 확인 중…")
+
+            def work():
+                notes = af.check_all(orders, self.cfg["kakao"])
+                self.ui_q.put(("add", orders, "붙여넣기", notes))
+            threading.Thread(target=work, daemon=True).start()
+        else:
+            self.ui_q.put(("add", orders, "붙여넣기", []))
 
     # 표
     def refresh(self):
@@ -472,14 +518,44 @@ class App:
             e.grid(row=r, column=1, padx=8, pady=4)
             ents[k] = e
 
+        r = len(EDITABLE)
+        cands = o.get("addr_cands") or []
+        if cands:  # 주소 후보: 누르면 주소·우편번호 칸에 들어감
+            tk.Label(win, text="주소 후보", bg=CARD, fg=ACCENT, font=(FONT[0], 10, "bold")).grid(row=r, column=0, sticky="ne", padx=8, pady=(10, 4))
+            box = tk.Frame(win, bg=CARD)
+            box.grid(row=r, column=1, sticky="w", padx=8, pady=(10, 4))
+
+            def use(a, z):
+                ents["address"].delete(0, "end")
+                ents["address"].insert(0, a)
+                ents["zip"].delete(0, "end")
+                ents["zip"].insert(0, z)
+                win._picked = True
+            for a, z in cands:
+                ttk.Button(box, text=f"{a}   ({z})" if z else a, style="Small.TButton",
+                           command=lambda a=a, z=z: use(a, z)).pack(anchor="w", pady=2, fill="x")
+            r += 1
+        win._picked = False
+
         def ok(*_):
+            before = o.get("address", "")
             for k, e in ents.items():
                 o[k] = e.get().strip()
+            if win._picked:
+                o["addr_ok"] = True
+                o.pop("addr_cands", None)
+            elif o.get("address") != before:
+                o.pop("addr_ok", None)
+                if self.cfg.get("kakao"):  # 주소를 손으로 고쳤으면 다시 확인
+                    def work(o=o):
+                        n = af.check(o, self.cfg["kakao"])
+                        self.ui_q.put(("rechecked", [n] if n else []))
+                    threading.Thread(target=work, daemon=True).start()
             self.save_orders()
             self.refresh()
             win.destroy()
 
-        ttk.Button(win, text="저장", style="Ink.TButton", command=ok).grid(row=len(EDITABLE), column=1, sticky="e", padx=8, pady=8)
+        ttk.Button(win, text="저장", style="Ink.TButton", command=ok).grid(row=r, column=1, sticky="e", padx=8, pady=8)
         win.bind("<Return>", ok)
         ents["name"].focus_set()
 
@@ -586,8 +662,38 @@ class App:
                                          fg=OK_DOT if on else (BAD_FG if m[1].startswith("❌") else MUTE))
                 elif kind == "add":
                     self.add_orders(m[1], m[2])
-                    self.say(f"텔레그램으로 주문 {len(m[1])}건이 들어왔어요.")
-                    self.root.bell()
+                    bad = sum(1 for o in m[1] if op.missing(o))
+                    fixed = sum(1 for o in m[1] if o.get("addr_orig"))
+                    msg = f"{m[2]}로 주문 {len(m[1])}건이 들어왔어요."
+                    if fixed:
+                        msg += f" 주소 {fixed}건은 바르게 고쳤어요."
+                    if bad:
+                        msg += f" 빨간 줄 {bad}건은 확인이 필요해요. 두 번 눌러 고쳐 주세요."
+                    self.say(msg)
+                    if m[2] == "텔레그램":
+                        self.root.bell()
+                elif kind == "pick":
+                    _, oid, idx, cid, mid = m
+                    o = next((x for x in self.orders if x["id"] == oid), None)
+                    if o and idx >= 0 and af.pick(o, idx):
+                        txt = f"✅ {o['name']} 님 주소: {o['address']} ({o.get('zip', '')})"
+                    elif o:
+                        txt = f"✋ {o['name']} 님 주소는 컴퓨터에서 고쳐 주세요."
+                    else:
+                        txt = "이미 처리했거나 지운 주문이에요."
+                    self.save_orders()
+                    self.refresh()
+                    self.say(txt)
+                    if self.tg and mid:
+                        try:
+                            self.tg.call("editMessageText", chat_id=cid, message_id=mid, text=txt)
+                        except Exception:
+                            self.tg.send(cid, txt)
+                elif kind == "rechecked":
+                    self.save_orders()
+                    self.refresh()
+                    if m[1]:
+                        self.say(" / ".join(m[1]))
                 elif kind == "print":
                     self.print_waiting(chat_id=m[1])
                 elif kind == "status_req" and self.tg:

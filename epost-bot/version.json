@@ -1,8 +1,9 @@
 {
- "version": 10,
- "note": "밝고 고급스러운 새 디자인",
+ "version": 11,
+ "note": "주소 오타 확인·우편번호 자동 입력 (카카오)",
  "files": [
   "CLAUDE.md",
+  "address_fix.py",
   "app.py",
   "check.py",
   "config.example.ini",

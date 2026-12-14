@@ -11,6 +11,7 @@
   흐름: 로그인 → 계약소포 → 개별등록 → 주문인 이름 → 우편번호검색(도로명 검색 → 상세주소) → 전화 → '주문인 정보와 동일' → 상품명 → 내용물추가 → [등록]. 주문을 모두 등록한 뒤 목록 전체 선택 → 라벨 인쇄(한 번에).
   `confirm_before_register = yes`(기본)면 입력만 하고 [등록]·[라벨 인쇄]는 사용자가 누름. **아직 실제 사이트에서 검증 전** — 인쇄 버튼 이름과 알림창 처리 확인 필요.
 - `updater.py` / `업데이트하기.bat` / [업데이트] 버튼: GitHub(공개 저장소) 브랜치 claude/bold-mayer-982owf 의 epost-bot/version.json 을 보고 새 파일을 받음. **코드를 고치면 version.json 의 version 을 1 올리고 files 목록을 맞춘 뒤 push 해야 사용자에게 전달됨.**
+- `address_fix.py`: 카카오 로컬 API(config [address] kakao_rest_key)로 주소 확인. 건물번호가 정확히 같고 도로명이 비슷할 때만 자동 교정, 아니면 addr_ok=False + addr_cands(후보) → 텔레그램 인라인 버튼/편집창에서 선택. addr_ok False 면 missing() 에 "주소 확인".
 - `check.py` / `점검하기.bat`: 설치·설정·텔레그램 연결 점검.
 - `설치하기.bat`, `실행하기.bat`(pyw app.py), `녹화하기.bat`(playwright codegen).
 

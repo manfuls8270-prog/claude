@@ -152,7 +152,10 @@ def parse_one(text, products=()):
 
 def missing(order):
     need = {"name": "받는 분", "phone": "전화번호", "address": "주소"}
-    return [label for k, label in need.items() if not order.get(k)]
+    out = [label for k, label in need.items() if not order.get(k)]
+    if order.get("address") and order.get("addr_ok") is False:
+        out.append("주소 확인")
+    return out
 
 
 def clean(text):
