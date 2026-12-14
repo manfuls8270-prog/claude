@@ -1,6 +1,6 @@
 {
- "version": 4,
- "note": "바로가기 만들기 도구 추가",
+ "version": 5,
+ "note": "녹화할 때마다 따로 저장",
  "files": [
   "CLAUDE.md",
   "app.py",
@@ -9,6 +9,7 @@
   "epost.py",
   "epost_steps.py",
   "order_parser.py",
+  "record.py",
   "requirements.txt",
   "shortcut.py",
   "updater.py",
