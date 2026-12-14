@@ -119,14 +119,20 @@ class Telegram(threading.Thread):
 
     def handle(self, msg):
         text = (msg.get("text") or "").strip()
-        cid = str((msg.get("chat") or {}).get("id", ""))
+        chat = msg.get("chat") or {}
+        cid = str(chat.get("id", ""))
+        group = chat.get("type") in ("group", "supergroup")
         if not cid or not text:
             return
         if cid not in self.allowed:
-            self.send(cid, f"이 대화의 번호는 {cid} 예요.\n컴퓨터의 config.ini 파일 allowed_chat_ids 에 이 번호를 넣고 "
-                           "프로그램을 다시 켜면 주문을 받을 수 있어요.")
+            if cid not in getattr(self, "_told", set()):  # 같은 방에 한 번만 안내
+                self._told = getattr(self, "_told", set()) | {cid}
+                where = "이 단체방" if group else "이 대화"
+                self.send(cid, f"{where}의 번호는 {cid} 예요.\n컴퓨터의 config.ini 파일 allowed_chat_ids 에 이 번호를 "
+                               "(- 기호까지 그대로) 넣고 프로그램을 다시 켜면 주문을 받을 수 있어요.")
             return
-        cmd = text.replace(" ", "").lower()
+        cmd = text.split("@")[0] if text.startswith("/") else text  # 단체방 명령: /print@봇이름
+        cmd = cmd.replace(" ", "").lower()
         if cmd in ("/start", "/help", "도움말"):
             self.send(cid, "주문 글을 그대로 보내 주세요. 여러 건은 빈 줄로 구분해요.\n"
                            "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기")
@@ -136,6 +142,10 @@ class Telegram(threading.Thread):
             self.ui_q.put(("status_req", cid))
         else:
             orders = op.parse(text, self.cfg["products"], self.cfg["default_item"])
+            if group:  # 단체방에서는 전화번호나 주소가 있는 글만 주문으로 봅니다 (잡담은 무시)
+                orders = [o for o in orders if o["phone"] or o["address"]]
+                if not orders:
+                    return
             if not orders:
                 self.send(cid, "주문 내용을 찾지 못했어요.")
                 return
