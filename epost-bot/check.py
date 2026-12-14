@@ -1,0 +1,70 @@
+"""설치와 텔레그램 연결 상태를 하나씩 점검해서 보여 줍니다."""
+import configparser
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ok = lambda t: print("  [O] " + t)
+no = lambda t: print("  [X] " + t)
+
+print("\n=== 송장출력 자동화 점검 ===\n")
+print("1) 파이썬")
+ok(f"파이썬 {sys.version.split()[0]}")
+
+print("\n2) 필요한 부품")
+for mod in ("requests", "openpyxl", "playwright", "tkinter"):
+    try:
+        __import__(mod)
+        ok(mod)
+    except Exception:
+        no(f"{mod} 이(가) 없어요 → '설치하기' 를 다시 실행해 주세요")
+
+print("\n3) 설정 파일(config.ini)")
+cfg = HERE / "config.ini"
+token = ""
+if not cfg.exists():
+    no("config.ini 가 없어요 → '설치하기' 를 다시 실행해 주세요")
+else:
+    raw = cfg.read_bytes()
+    enc = "utf-8-sig" if raw.startswith(b"\xef\xbb\xbf") else "utf-8"
+    try:
+        text = raw.decode(enc)
+    except UnicodeDecodeError:
+        text = raw.decode("cp949", errors="replace")
+        no("config.ini 가 UTF-8 이 아니에요 (메모장 저장 시 인코딩: UTF-8 로 저장해 주세요)")
+    c = configparser.ConfigParser()
+    try:
+        c.read_string(text)
+        token = c.get("telegram", "bot_token", fallback="").strip()
+    except Exception as e:
+        no(f"config.ini 형식이 깨졌어요: {e}")
+    if not token:
+        no("bot_token 이 비어 있어요")
+    else:
+        shown = token[:4] + "…" + token[-3:] if len(token) > 10 else token
+        if ":" not in token or not token.split(":")[0].isdigit():
+            no(f"토큰 모양이 이상해요 ({shown}). '숫자:영문' 모양이어야 해요. 앞뒤 따옴표나 공백이 없는지 확인하세요")
+        else:
+            ok(f"토큰 읽음 ({shown}, {len(token)}글자)")
+    ids = c.get("telegram", "allowed_chat_ids", fallback="").strip() if c.sections() else ""
+    print(f"  [-] 허용된 대화 번호: {ids or '(아직 없음 - 봇에게 말을 걸면 알려 줘요)'}")
+
+print("\n4) 텔레그램 연결")
+if token:
+    try:
+        import requests
+        r = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=15)
+        j = r.json()
+        if j.get("ok"):
+            ok(f"연결 성공! 봇 이름: {j['result'].get('first_name')} (@{j['result'].get('username')})")
+        else:
+            no(f"텔레그램이 토큰을 거절했어요: {j.get('description')} → BotFather 에서 토큰을 다시 복사해 주세요")
+    except ImportError:
+        no("requests 부품이 없어서 확인 못 했어요 → '설치하기' 를 다시 실행해 주세요")
+    except Exception as e:
+        no(f"텔레그램 서버에 접속하지 못했어요: {e.__class__.__name__}")
+        print("      회사/공유기 보안 프로그램이 텔레그램 접속을 막고 있을 수 있어요.")
+else:
+    no("토큰이 없어서 건너뜀")
+
+print("\n점검 끝. 이 창을 캡처해서 Claude 에게 보여 주세요. (토큰은 가려져 있어요)\n")

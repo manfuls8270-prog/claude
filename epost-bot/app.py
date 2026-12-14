@@ -44,8 +44,13 @@ LABEL = dict((k, t) for k, t, _ in FIELDS)
 def load_config():
     if not CONFIG.exists():
         shutil.copy(HERE / "config.example.ini", CONFIG)
+    raw = CONFIG.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp949", errors="replace")  # 메모장이 ANSI 로 저장한 경우
     c = configparser.ConfigParser()
-    c.read(CONFIG, encoding="utf-8")
+    c.read_string(text)
     g = lambda s, k, d="": c.get(s, k, fallback=d).strip()
     return {
         "token": g("telegram", "bot_token"),
@@ -471,7 +476,14 @@ class App:
 
 def main():
     root = tk.Tk()
-    App(root)
+    try:
+        App(root)
+    except Exception as e:
+        (HERE / "오류기록.txt").write_text(traceback.format_exc(), encoding="utf-8")
+        root.withdraw()
+        messagebox.showerror("시작 오류", f"프로그램을 시작하지 못했어요.\n\n{e}\n\n'점검하기' 를 실행하거나 오류기록.txt 를 Claude 에게 보여 주세요.")
+        root.destroy()
+        return
     root.mainloop()
 
 
