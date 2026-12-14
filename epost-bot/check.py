@@ -32,7 +32,7 @@ else:
     except UnicodeDecodeError:
         text = raw.decode("cp949", errors="replace")
         no("config.ini 가 UTF-8 이 아니에요 (메모장 저장 시 인코딩: UTF-8 로 저장해 주세요)")
-    c = configparser.ConfigParser()
+    c = configparser.ConfigParser(strict=False)
     try:
         c.read_string(text)
         token = c.get("telegram", "bot_token", fallback="").strip()

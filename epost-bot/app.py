@@ -49,7 +49,7 @@ def load_config():
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp949", errors="replace")  # 메모장이 ANSI 로 저장한 경우
-    c = configparser.ConfigParser()
+    c = configparser.ConfigParser(strict=False)
     c.read_string(text)
     g = lambda s, k, d="": c.get(s, k, fallback=d).strip()
     return {
