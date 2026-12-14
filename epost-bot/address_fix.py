@@ -107,7 +107,15 @@ def check(order, key):
         cands = _candidates(key, base)
     except Exception as e:
         order["addr_ok"] = None  # 인터넷 문제 → 판단 보류
-        return f"주소 확인을 못 했어요 (인터넷/키 확인): {e.__class__.__name__}"
+        code = getattr(e, "code", None)
+        if code in (401, 403):
+            why = "카카오 키가 틀렸거나 '카카오맵' 사용 설정이 꺼져 있어요"
+        elif code:
+            why = f"카카오 오류 {code}"
+        else:
+            why = f"인터넷 연결 문제 ({e.__class__.__name__})"
+        order["addr_err"] = why
+        return f"⚠️ 주소 확인 실패: {why}"
     if not cands:
         order["addr_ok"] = False
         order["addr_cands"] = []

@@ -680,6 +680,9 @@ class App:
                         msg += f" 주소 {fixed}건은 바르게 고쳤어요."
                     if bad:
                         msg += f" 빨간 줄 {bad}건은 확인이 필요해요. 두 번 눌러 고쳐 주세요."
+                    err = next((o["addr_err"] for o in m[1] if o.get("addr_err")), "")
+                    if err:
+                        msg += f"  ⚠️ 주소 확인 실패: {err} — '점검하기' 로 확인해 주세요."
                     self.say(msg)
                     if m[2] == "텔레그램":
                         self.root.bell()

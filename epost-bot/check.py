@@ -87,8 +87,15 @@ else:
         ok(f"카카오 주소 검색 성공 ({len(docs)}건)") if docs else no("카카오가 결과를 주지 않았어요")
     except Exception as e:
         msg = str(e)
+        body = ""
+        try:
+            body = e.read().decode("utf-8", "replace")[:200]
+        except Exception:
+            pass
         if "401" in msg or "403" in msg:
             no("카카오 키가 올바르지 않거나 '카카오맵' 사용 설정이 꺼져 있어요")
+            if body:
+                print("      카카오 답: " + body)
         else:
             no(f"카카오에 접속하지 못했어요: {e.__class__.__name__}")
 

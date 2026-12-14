@@ -1,6 +1,6 @@
 {
- "version": 13,
- "note": "카카오 키를 어느 칸에 넣어도 인식",
+ "version": 14,
+ "note": "주소 확인 실패 이유 표시",
  "files": [
   "CLAUDE.md",
   "address_fix.py",
