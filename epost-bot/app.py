@@ -278,6 +278,8 @@ class App:
         ttk.Button(bot, text="다시 대기로", command=self.reset_selected).pack(side="left", padx=4)
         ttk.Button(bot, text="완료 주문 정리", command=self.clear_done).pack(side="left", padx=4)
         ttk.Button(bot, text="설정 열기", command=lambda: open_path(CONFIG)).pack(side="right")
+        self.up_btn = ttk.Button(bot, text="업데이트", command=self.do_update)
+        self.up_btn.pack(side="right", padx=8)
         ttk.Button(bot, text="엑셀로 저장", command=self.export).pack(side="right", padx=8)
         self.status = ttk.Label(root, text="준비됐어요.", padding=(10, 4), relief="sunken", anchor="w")
         self.status.pack(fill="x", side="bottom")
@@ -290,6 +292,7 @@ class App:
             self.tg.start()
         self.refresh()
         self.root.after(200, self.poll)
+        threading.Thread(target=self.check_update, daemon=True).start()
         self.paste.focus_set()
 
     # 저장/불러오기
@@ -396,6 +399,42 @@ class App:
         win.bind("<Return>", ok)
         ents["name"].focus_set()
 
+    # 업데이트
+    def check_update(self):
+        try:
+            import updater
+            cur, new, note, _ = updater.check()
+            if new > cur:
+                self.ui_q.put(("upd_avail", note))
+        except Exception:
+            pass
+
+    def do_update(self):
+        self.up_btn.config(state="disabled", text="받는 중…")
+        self.say("새 버전을 확인하는 중…")
+
+        def work():
+            try:
+                import updater
+                n, note = updater.update()
+                self.ui_q.put(("upd_done", n, note))
+            except Exception as e:
+                self.ui_q.put(("upd_fail", str(e) or e.__class__.__name__))
+        threading.Thread(target=work, daemon=True).start()
+
+    def restart(self):
+        global LOCK
+        try:
+            if LOCK:
+                LOCK.close()
+        except Exception:
+            pass
+        exe = sys.executable
+        if sys.platform == "win32" and exe.lower().endswith("python.exe"):
+            exe = exe[:-10] + "pythonw.exe"
+        subprocess.Popen([exe, str(HERE / "app.py")], cwd=str(HERE))
+        self.root.destroy()
+
     # 출력
     def print_waiting(self, chat_id=None):
         waiting = [o for o in self.orders if o["status"] == "대기"]
@@ -441,7 +480,22 @@ class App:
             while True:
                 m = self.ui_q.get_nowait()
                 kind = m[0]
-                if kind == "tg":
+                if kind == "upd_avail":
+                    self.up_btn.config(text="★ 새 버전 업데이트")
+                    self.say(f"새 버전이 있어요. 오른쪽 아래 [★ 새 버전 업데이트] 를 눌러 주세요. {m[1]}")
+                elif kind == "upd_done":
+                    self.up_btn.config(state="normal", text="업데이트")
+                    if m[1]:
+                        if messagebox.askyesno("업데이트 완료", f"새 버전으로 바꿨어요. ({m[2]})\n\n지금 프로그램을 다시 켤까요?"):
+                            self.restart()
+                            return
+                        self.say("업데이트 완료. 프로그램을 다시 켜면 적용돼요.")
+                    else:
+                        self.say("이미 최신 버전이에요.")
+                elif kind == "upd_fail":
+                    self.up_btn.config(state="normal", text="업데이트")
+                    self.say(f"업데이트를 받지 못했어요 (인터넷 확인): {m[1]}")
+                elif kind == "tg":
                     self.tg_label.config(text=m[1])
                 elif kind == "add":
                     self.add_orders(m[1], m[2])
@@ -498,8 +552,12 @@ def single_instance():
         return None
 
 
+LOCK = None
+
+
 def main():
-    lock = single_instance()
+    global LOCK
+    lock = LOCK = single_instance()
     if lock is None:
         r = tk.Tk()
         r.withdraw()

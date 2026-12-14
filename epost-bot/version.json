@@ -1,0 +1,21 @@
+{
+ "version": 2,
+ "note": "업데이트 버튼 추가",
+ "files": [
+  "CLAUDE.md",
+  "app.py",
+  "check.py",
+  "config.example.ini",
+  "epost.py",
+  "epost_steps.py",
+  "order_parser.py",
+  "requirements.txt",
+  "updater.py",
+  "녹화하기.bat",
+  "사용설명서.md",
+  "설치하기.bat",
+  "실행하기.bat",
+  "업데이트하기.bat",
+  "점검하기.bat"
+ ]
+}
