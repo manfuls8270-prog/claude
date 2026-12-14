@@ -7,7 +7,9 @@
 - `app.py`: tkinter 화면. 맨 위 붙여넣기 칸 → [주문 읽기] → 주문 표 → [② 우체국 송장 출력]. 텔레그램 봇 스레드와 우체국 작업 스레드 포함. 하나만 실행되도록 127.0.0.1:47651 포트로 잠금.
 - `order_parser.py`: 주문 글(자유 형식, 텔레그램 복사 머리줄 포함)에서 이름/전화/주소/우편번호/상품/수량/메모 추출. 규칙 기반.
 - `epost.py`: Playwright 로 설치된 크롬(channel="chrome")을 `browser_profile` 폴더 프로필로 열어 로그인 유지. 로그인이 풀리면 auto_login 설정 시 재로그인, 아니면 텔레그램으로 알리고 대기.
-- `epost_steps.py`: **아직 비어 있음 (READY = False).** 우체국 사이트에서 누를 버튼 순서. 채워지기 전엔 [출력] 시 주문을 `저장된주문/` 에 엑셀로 저장함.
+- `epost_steps.py`: 사용자 녹화(2026-12-14) 기반. 사이트는 **biz.epost.go.kr** (Nexacro 화면, id 끝부분으로 요소를 찾음).
+  흐름: 로그인 → 계약소포 → 개별등록 → 주문인 이름 → 우편번호검색(도로명 검색 → 상세주소) → 전화 → '주문인 정보와 동일' → 상품명 → 내용물추가 → [등록]. 주문을 모두 등록한 뒤 목록 전체 선택 → 라벨 인쇄(한 번에).
+  `confirm_before_register = yes`(기본)면 입력만 하고 [등록]·[라벨 인쇄]는 사용자가 누름. **아직 실제 사이트에서 검증 전** — 인쇄 버튼 이름과 알림창 처리 확인 필요.
 - `updater.py` / `업데이트하기.bat` / [업데이트] 버튼: GitHub(공개 저장소) 브랜치 claude/bold-mayer-982owf 의 epost-bot/version.json 을 보고 새 파일을 받음. **코드를 고치면 version.json 의 version 을 1 올리고 files 목록을 맞춘 뒤 push 해야 사용자에게 전달됨.**
 - `check.py` / `점검하기.bat`: 설치·설정·텔레그램 연결 점검.
 - `설치하기.bat`, `실행하기.bat`(pyw app.py), `녹화하기.bat`(playwright codegen).

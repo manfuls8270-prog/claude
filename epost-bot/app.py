@@ -40,6 +40,13 @@ FIELDS = [  # (키, 표 제목, 폭)
 EDITABLE = ["name", "phone", "zip", "address", "item", "qty", "memo"]
 LABEL = dict((k, t) for k, t, _ in FIELDS)
 
+# 색 (어두운 화면 + 라임색 포인트)
+BG, BAR = "#0c0c0f", "#08080a"
+CARD, CARD2, ROW2, LINE = "#141418", "#1c1c22", "#17171c", "#2a2a33"
+TEXT, MUTE, DIM = "#f3f3f5", "#8d8d99", "#55555f"
+ACCENT, ACCENT_HI, ACCENT_DN, ACCENT_TX = "#cdfb3c", "#dcff6e", "#a9d424", "#0c0c0f"
+SEL_BG, BAD_BG, BAD_FG, BUSY_BG = "#26300e", "#2a1416", "#ff8f8f", "#22260f"
+
 
 # ───────────────────────── 설정 ─────────────────────────
 def load_config():
@@ -68,6 +75,7 @@ def load_config():
         "auto_login": g("epost", "auto_login", "no").lower() == "yes",
         "user_id": g("epost", "user_id"),
         "password": g("epost", "password"),
+        "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
     }
 
 
@@ -180,7 +188,7 @@ class Worker(threading.Thread):
             try:
                 if self.ep is None:
                     c = self.cfg
-                    self.ep = Epost(c["url"], c["show_browser"], c["user_id"], c["password"], c["auto_login"])
+                    self.ep = Epost(c["url"], c["show_browser"], c["user_id"], c["password"], c["auto_login"], c["confirm"])
                 nums = self.ep.issue(orders, self.cfg["sender"], note) or []
                 self.ui_q.put(("done", ids, nums))
             except NotReady:
@@ -188,6 +196,12 @@ class Worker(threading.Thread):
                 self.ui_q.put(("not_ready", ids, path))
             except Exception as e:
                 traceback.print_exc()
+                try:
+                    if self.ep:
+                        self.ep.close()  # 크롬이 꼬였을 수 있으니 다음엔 새로 엽니다
+                except Exception:
+                    pass
+                self.ep = None
                 self.ui_q.put(("error", ids, str(e) or e.__class__.__name__))
 
 
@@ -228,61 +242,80 @@ class App:
         self.cfg = load_config()
         self.ui_q = queue.Queue()
         self.orders = self.load_orders()
-        root.title("우체국 송장 자동 출력")
-        root.geometry("1280x800")
+        root.title("송장 자동 출력")
+        root.geometry("1320x840")
+        root.minsize(980, 640)
+        root.configure(bg=BG)
         root.option_add("*Font", FONT)
-        st = ttk.Style()
-        st.configure("Treeview", rowheight=28, font=FONT)
-        st.configure("Treeview.Heading", font=(FONT[0], 11, "bold"))
-        st.configure("Big.TButton", font=(FONT[0], 13, "bold"), padding=8)
+        self.style_setup()
 
-        top = ttk.Frame(root, padding=10)
-        top.pack(fill="x")
-        ttk.Label(top, text="① 텔레그램에서 복사한 주문을 아래에 붙여넣기 (Ctrl+V) — 여러 건 한꺼번에 가능",
-                  font=(FONT[0], 12, "bold")).pack(anchor="w")
-        self.paste = tk.Text(top, height=9, wrap="word", font=FONT, undo=True)
-        self.paste.pack(fill="x", pady=6)
-        self.paste.bind("<Control-Return>", lambda e: (self.read_paste(), "break")[1])
-        row = ttk.Frame(top)
-        row.pack(fill="x")
-        ttk.Button(row, text="주문 읽기 (Ctrl+Enter)", style="Big.TButton", command=self.read_paste).pack(side="left")
-        ttk.Button(row, text="붙여넣기 칸 비우기", command=lambda: self.paste.delete("1.0", "end")).pack(side="left", padx=8)
-        self.tg_label = ttk.Label(row, text="텔레그램: 사용 안 함 (config.ini 에 봇 토큰을 넣으면 켜져요)")
+        # ── 머리 ──
+        head = tk.Frame(root, bg=BG)
+        head.pack(fill="x", padx=28, pady=(22, 14))
+        tk.Label(head, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 24, "bold")).pack(side="left")
+        tk.Label(head, text="  텔레그램 주문 → 우체국 계약소포", bg=BG, fg=MUTE, font=(FONT[0], 12)).pack(side="left", pady=(10, 0))
+        self.tg_label = tk.Label(head, text="●  텔레그램 꺼짐", bg=CARD2, fg=MUTE, font=(FONT[0], 10, "bold"), padx=14, pady=6)
         self.tg_label.pack(side="right")
+        self.count = tk.Label(head, text="", bg=BG, fg=TEXT, font=(FONT[0], 11, "bold"), padx=16)
+        self.count.pack(side="right")
 
-        mid = ttk.Frame(root, padding=(10, 0))
-        mid.pack(fill="both", expand=True)
-        self.count = ttk.Label(mid, text="", font=(FONT[0], 12, "bold"))
-        self.count.pack(anchor="w", pady=(6, 4))
-        tf = ttk.Frame(mid)
-        tf.pack(fill="both", expand=True)
+        # ── 붙여넣기 카드 ──
+        card = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        card.pack(fill="x", padx=28)
+        tk.Label(card, text="주문 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w", padx=20, pady=(16, 2))
+        tk.Label(card, text="텔레그램에서 복사한 주문을 붙여넣고 Ctrl+Enter. 여러 건은 빈 줄로 나눠요.",
+                 bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(anchor="w", padx=20)
+        self.paste = tk.Text(card, height=6, wrap="word", font=FONT, undo=True, bg=CARD2, fg=TEXT,
+                             insertbackground=ACCENT, relief="flat", padx=14, pady=12,
+                             highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT,
+                             selectbackground="#3d4a12", selectforeground=TEXT)
+        self.paste.pack(fill="x", padx=20, pady=(10, 12))
+        self.paste.bind("<Control-Return>", lambda e: (self.read_paste(), "break")[1])
+        row = tk.Frame(card, bg=CARD)
+        row.pack(fill="x", padx=20, pady=(0, 16))
+        ttk.Button(row, text="주문 읽기", style="Accent.TButton", command=self.read_paste).pack(side="left")
+        ttk.Button(row, text="비우기", style="Ghost.TButton",
+                   command=lambda: self.paste.delete("1.0", "end")).pack(side="left", padx=8)
+
+        # ── 주문 표 카드 ──
+        tcard = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightthickness=1)
+        tcard.pack(fill="both", expand=True, padx=28, pady=14)
+        th = tk.Frame(tcard, bg=CARD)
+        th.pack(fill="x", padx=20, pady=(16, 10))
+        tk.Label(th, text="주문 목록", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(side="left")
+        tk.Label(th, text="   두 번 눌러 고치기 · Delete 로 지우기", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="left", pady=(3, 0))
+        for txt, cmd in (("완료 정리", self.clear_done), ("다시 대기로", self.reset_selected),
+                         ("삭제", self.delete_selected), ("고치기", self.edit_selected)):
+            ttk.Button(th, text=txt, style="Small.TButton", command=cmd).pack(side="right", padx=(6, 0))
+        tf = tk.Frame(tcard, bg=CARD)
+        tf.pack(fill="both", expand=True, padx=20, pady=(0, 18))
         self.tree = ttk.Treeview(tf, columns=[k for k, _, _ in FIELDS], show="headings", selectmode="extended")
         for k, t, w in FIELDS:
-            self.tree.heading(k, text=t)
-            self.tree.column(k, width=w, stretch=(k == "address"))
+            self.tree.heading(k, text=t, anchor="w")
+            self.tree.column(k, width=w, stretch=(k == "address"), anchor="w")
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
-        self.tree.tag_configure("bad", background="#ffe1e1")
-        self.tree.tag_configure("done", foreground="#888888")
-        self.tree.tag_configure("busy", background="#fff4cc")
+        self.tree.tag_configure("bad", background=BAD_BG, foreground=BAD_FG)
+        self.tree.tag_configure("done", foreground=DIM)
+        self.tree.tag_configure("busy", background=BUSY_BG, foreground=ACCENT)
+        self.tree.tag_configure("odd", background=CARD)
+        self.tree.tag_configure("even", background=ROW2)
         self.tree.bind("<Double-1>", lambda e: self.edit_selected())
         self.tree.bind("<Delete>", lambda e: self.delete_selected())
 
-        bot = ttk.Frame(root, padding=10)
-        bot.pack(fill="x")
-        ttk.Button(bot, text="② 우체국 송장 출력 (대기 주문 전부)", style="Big.TButton", command=self.print_waiting).pack(side="left")
-        ttk.Button(bot, text="선택 주문 고치기", command=self.edit_selected).pack(side="left", padx=(12, 4))
-        ttk.Button(bot, text="선택 주문 삭제", command=self.delete_selected).pack(side="left", padx=4)
-        ttk.Button(bot, text="다시 대기로", command=self.reset_selected).pack(side="left", padx=4)
-        ttk.Button(bot, text="완료 주문 정리", command=self.clear_done).pack(side="left", padx=4)
-        ttk.Button(bot, text="설정 열기", command=lambda: open_path(CONFIG)).pack(side="right")
-        self.up_btn = ttk.Button(bot, text="업데이트", command=self.do_update)
+        # ── 아래 실행 줄 ──
+        bot = tk.Frame(root, bg=BG)
+        ttk.Button(bot, text="우체국 등록 시작  →", style="Big.Accent.TButton", command=self.print_waiting).pack(side="left")
+        ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
+        self.up_btn = ttk.Button(bot, text="업데이트", style="Ghost.TButton", command=self.do_update)
         self.up_btn.pack(side="right", padx=8)
-        ttk.Button(bot, text="엑셀로 저장", command=self.export).pack(side="right", padx=8)
-        self.status = ttk.Label(root, text="준비됐어요.", padding=(10, 4), relief="sunken", anchor="w")
-        self.status.pack(fill="x", side="bottom")
+        ttk.Button(bot, text="엑셀 저장", style="Ghost.TButton", command=self.export).pack(side="right")
+        self.status = tk.Label(root, text="준비됐어요.", bg=BAR, fg=MUTE, anchor="w", padx=28, pady=8, font=(FONT[0], 10))
+        # 창이 작아져도 아래 버튼 줄이 항상 보이도록, 표보다 먼저 자리를 잡아 둡니다
+        self.status.pack(fill="x", side="bottom", before=tcard)
+        bot.pack(fill="x", side="bottom", padx=28, pady=(0, 14), before=tcard)
 
         self.worker = Worker(self.cfg, self.ui_q)
         self.worker.start()
@@ -295,6 +328,40 @@ class App:
         threading.Thread(target=self.check_update, daemon=True).start()
         threading.Thread(target=make_shortcut, daemon=True).start()
         self.paste.focus_set()
+
+    def style_setup(self):
+        st = ttk.Style()
+        try:
+            st.theme_use("clam")
+        except Exception:
+            pass
+        st.configure(".", background=BG, foreground=TEXT, font=FONT)
+        st.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT,
+                     bordercolor=CARD, borderwidth=0, rowheight=34, font=FONT)
+        st.map("Treeview", background=[("selected", SEL_BG)], foreground=[("selected", ACCENT)])
+        st.configure("Treeview.Heading", background=CARD2, foreground=MUTE, relief="flat",
+                     font=(FONT[0], 10, "bold"), padding=(8, 8), borderwidth=0)
+        st.map("Treeview.Heading", background=[("active", LINE)])
+        st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
+        st.configure("Vertical.TScrollbar", background=CARD2, troughcolor=CARD, bordercolor=CARD,
+                     arrowcolor=MUTE, lightcolor=CARD2, darkcolor=CARD2, gripcount=0)
+        base = dict(relief="flat", borderwidth=0, focusthickness=0, focuscolor=ACCENT)
+        st.configure("Accent.TButton", background=ACCENT, foreground=ACCENT_TX,
+                     font=(FONT[0], 11, "bold"), padding=(22, 10), **base)
+        st.map("Accent.TButton", background=[("pressed", ACCENT_DN), ("active", ACCENT_HI)])
+        st.configure("Big.Accent.TButton", background=ACCENT, foreground=ACCENT_TX,
+                     font=(FONT[0], 14, "bold"), padding=(30, 14), **base)
+        st.map("Big.Accent.TButton", background=[("pressed", ACCENT_DN), ("active", ACCENT_HI)])
+        st.configure("Ghost.TButton", background=CARD2, foreground=TEXT,
+                     font=(FONT[0], 10, "bold"), padding=(18, 10), **base)
+        st.map("Ghost.TButton", background=[("pressed", LINE), ("active", LINE)],
+               foreground=[("disabled", DIM)])
+        st.configure("Small.TButton", background=CARD2, foreground=MUTE,
+                     font=(FONT[0], 10), padding=(12, 6), **base)
+        st.map("Small.TButton", background=[("active", LINE)], foreground=[("active", TEXT)])
+        st.configure("TLabel", background=BG, foreground=TEXT)
+        st.configure("TEntry", fieldbackground=CARD2, foreground=TEXT, insertcolor=ACCENT,
+                     bordercolor=LINE, lightcolor=LINE, darkcolor=LINE, padding=8)
 
     # 저장/불러오기
     def load_orders(self):
@@ -339,12 +406,12 @@ class App:
     # 표
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
-        for o in self.orders:
-            tag = "done" if o["status"] == "완료" else "busy" if o["status"] == "처리중" else "bad" if op.missing(o) else ""
+        for i, o in enumerate(self.orders):
+            tag = "done" if o["status"] == "완료" else "busy" if o["status"] == "처리중" else "bad" if op.missing(o) else ("even" if i % 2 else "odd")
             self.tree.insert("", "end", iid=o["id"], values=[o.get(k, "") for k, _, _ in FIELDS], tags=(tag,))
         w = sum(o["status"] == "대기" for o in self.orders)
         d = sum(o["status"] == "완료" for o in self.orders)
-        self.count.config(text=f"주문 표 — 출력 대기 {w}건 · 완료 {d}건 · 전체 {len(self.orders)}건   (두 번 누르면 고치기)")
+        self.count.config(text=f"대기 {w}    완료 {d}    전체 {len(self.orders)}")
 
     def selected(self):
         ids = set(self.tree.selection())
@@ -379,11 +446,12 @@ class App:
         o = sel[0]
         win = tk.Toplevel(self.root)
         win.title("주문 고치기")
+        win.configure(bg=CARD, padx=16, pady=12)
         win.transient(self.root)
         win.grab_set()
         ents = {}
         for r, k in enumerate(EDITABLE):
-            ttk.Label(win, text=LABEL[k]).grid(row=r, column=0, sticky="e", padx=8, pady=4)
+            tk.Label(win, text=LABEL[k], bg=CARD, fg=MUTE).grid(row=r, column=0, sticky="e", padx=8, pady=5)
             e = ttk.Entry(win, width=60)
             e.insert(0, o.get(k, ""))
             e.grid(row=r, column=1, padx=8, pady=4)
@@ -396,7 +464,7 @@ class App:
             self.refresh()
             win.destroy()
 
-        ttk.Button(win, text="저장", command=ok).grid(row=len(EDITABLE), column=1, sticky="e", padx=8, pady=8)
+        ttk.Button(win, text="저장", style="Accent.TButton", command=ok).grid(row=len(EDITABLE), column=1, sticky="e", padx=8, pady=8)
         win.bind("<Return>", ok)
         ents["name"].focus_set()
 
@@ -482,8 +550,8 @@ class App:
                 m = self.ui_q.get_nowait()
                 kind = m[0]
                 if kind == "upd_avail":
-                    self.up_btn.config(text="★ 새 버전 업데이트")
-                    self.say(f"새 버전이 있어요. 오른쪽 아래 [★ 새 버전 업데이트] 를 눌러 주세요. {m[1]}")
+                    self.up_btn.config(text="★ 새 버전 받기")
+                    self.say(f"새 버전이 있어요. 오른쪽 아래 [★ 새 버전 받기] 를 눌러 주세요. {m[1]}")
                 elif kind == "upd_done":
                     self.up_btn.config(state="normal", text="업데이트")
                     if m[1]:
@@ -497,7 +565,10 @@ class App:
                     self.up_btn.config(state="normal", text="업데이트")
                     self.say(f"업데이트를 받지 못했어요 (인터넷 확인): {m[1]}")
                 elif kind == "tg":
-                    self.tg_label.config(text=m[1])
+                    on = m[1].startswith("🟢")
+                    txt = m[1].replace("🟢 ", "").replace("❌ ", "")
+                    self.tg_label.config(text="●  " + txt, fg=ACCENT_TX if on else (BAD_FG if m[1].startswith("❌") else MUTE),
+                                         bg=ACCENT if on else CARD2)
                 elif kind == "add":
                     self.add_orders(m[1], m[2])
                     self.say(f"텔레그램으로 주문 {len(m[1])}건이 들어왔어요.")
@@ -515,11 +586,17 @@ class App:
                     ids = m[1]
                     byid = {o["id"]: o for o in self.orders}
                     if kind == "done":
-                        nums = list(m[2]) + [""] * len(ids)
+                        nums = list(m[2]) + [None] * len(ids)
+                        ok = 0
                         for i, oid in enumerate(ids):
                             if oid in byid:
-                                byid[oid].update(status="완료", tracking=nums[i])
-                        msg = f"✅ 송장 {len(ids)}건 출력 완료"
+                                if nums[i] is None:
+                                    byid[oid]["status"] = "대기"
+                                else:
+                                    byid[oid].update(status="완료", tracking=nums[i])
+                                    ok += 1
+                        left = len(ids) - ok
+                        msg = f"✅ 우체국 등록 {ok}건 완료" + (f" · {left}건은 다시 대기로 돌렸어요" if left else "")
                     elif kind == "not_ready":
                         for oid in ids:
                             if oid in byid:

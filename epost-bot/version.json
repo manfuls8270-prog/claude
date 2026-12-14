@@ -1,6 +1,6 @@
 {
- "version": 8,
- "note": "녹화보내기: 비밀번호 자동 가림",
+ "version": 9,
+ "note": "새 디자인 + 우체국 자동 입력 1차",
  "files": [
   "CLAUDE.md",
   "app.py",
