@@ -13,6 +13,9 @@ REGION = re.compile(
 )
 # 도/광역시 없이 '화성시 향남읍 …', '포항시 북구 …' 처럼 시·군부터 쓴 주소
 CITY = re.compile(r"(?:(?<=\s)|^)[가-힣]{1,4}(?:시|군)\s+[가-힣0-9.]+(?:구|읍|면|동|가|로|길)(?:\d[\d-]*)?(?=\s|$)")
+# 시·도·시군 이름이 전혀 없어도 '완산6길29', '중앙로 10', '평리 32-1' 처럼 도로명/지번이 보이면 주소로 봄
+ROADONLY = re.compile(r"(?:(?<=\s)|^)(?:[가-힣]{1,5}(?:구|읍|면|동)\s+)?[가-힣0-9.·]{1,12}(?:로|길)\s*\d+(?:-\d+)?(?=\s|$|,)"
+                      r"|(?:(?<=\s)|^)(?:[가-힣]{1,5}(?:읍|면)\s+)?[가-힣]{1,5}(?:동|리)\s+(?:산\s?)?\d+(?:-\d+)?(?=\s|$|,)")
 LABELS = {
     "name": ["받는분", "받는사람", "받는 분", "받는 사람", "수취인", "이름", "성함", "고객"],
     "phone": ["전화번호", "전화", "연락처", "휴대폰", "핸드폰", "번호"],
@@ -116,7 +119,7 @@ def parse_one(text, products=()):
     if not order["address"]:
         lines = [l.strip() for l in rest.splitlines() if l.strip()]
         for i, line in enumerate(lines):
-            m = REGION.search(line) or CITY.search(line)
+            m = REGION.search(line) or CITY.search(line) or ROADONLY.search(line)
             if m:
                 addr = line[m.start():].strip()
                 # 다음 줄이 상세주소(동/호/층)처럼 보이면 붙입니다
@@ -130,6 +133,33 @@ def parse_one(text, products=()):
                 break
         rest = "\n".join(lines)
 
+    # '토마토 2박스' 처럼 상품 칸에 수량이 같이 있으면 나눔
+    m = re.search(r"\s*(\d+)\s*(박스|상자|개|BOX|box|Box)\s*$", order["item"] or "")
+    if m:
+        order["item"] = order["item"][:m.start()].strip()
+        if order["qty"] in ("", "1"):
+            order["qty"] = m.group(1)
+    # 주소 끝에 붙은 다른 내용(상품 코드·무게·상품 이름 등)은 떼어 메모로:
+    # 마지막 '주소다운 낱말'(건물번호, 102동, 501호, 2층, OO맨션 …) 뒤는 주소가 아님
+    ws = order["address"].split()
+    addr_like = re.compile(r"^(\(.*\)|.*\d+(-\d+)?(동|호|층|호실|번지|관|가|단지|블록|차)?,?|.*(아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터|마을|아이파크|자이|푸르지오|힐스테이트|래미안|더샵|e편한세상|롯데캐슬|스위첸|팰리스)\S*|"
+                           r".*(시|군|구|읍|면|동|리|로|길|대로|도))$")
+    code = re.compile(r"^([A-Za-z]{1,3}\d{1,4}|\d+(\.\d+)?(kg|KG|Kg|키로|킬로|박스|상자|개|BOX|box))$")
+    # 건물번호/번지(처음 나오는 숫자 낱말) 뒤에서는 숫자가 든 낱말·건물 이름·괄호만 주소로 봄
+    #  ('홍길동' 처럼 '동'으로 끝나는 이름이 주소에 붙지 않도록)
+    after = re.compile(r"^(\(.*\)?|.*\)|.*\d.*|.*(아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터|마을|아이파크|자이|푸르지오|힐스테이트|래미안|더샵|e편한세상|롯데캐슬|스위첸|팰리스)\S*)$")
+    num_i = next((k for k, w in enumerate(ws) if re.search(r"\d", w) and not code.match(w)), None)
+    last = -1
+    for k, w in enumerate(ws):
+        if code.match(w):
+            break
+        if (after if num_i is not None and k > num_i else addr_like).match(w):
+            last = k
+        elif num_i is not None and k > num_i:
+            break
+    if 0 <= last < len(ws) - 1:
+        order["address"] = " ".join(ws[:last + 1])
+        rest = rest + " " + " ".join(ws[last + 1:])
     # 우편번호
     m = ZIP.search(order["address"])
     if m:

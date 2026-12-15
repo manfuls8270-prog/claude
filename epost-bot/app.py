@@ -443,7 +443,13 @@ class App:
         af.NAVER = self.cfg.get("naver") or ("", "")
         self.ui_q = queue.Queue()
         self.orders = self.load_orders()
-        root.title("송장 자동 출력")
+        self._fix_old = self.reparse_missing_address()  # 예전에 주소가 메모로 간 주문 다시 읽기
+        try:
+            ver = json.loads((HERE / "version.json").read_text(encoding="utf-8"))["version"]
+        except Exception:
+            ver = "?"
+        root.title(f"송장 자동 출력  (버전 {ver})")
+        self.version = ver
         root.geometry("1320x840")
         root.minsize(980, 640)
         root.configure(bg=BG)
@@ -461,7 +467,7 @@ class App:
         left = tk.Frame(head, bg=BG)
         left.pack(side="left")
         tk.Label(left, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 22, "bold")).pack(anchor="w")
-        tk.Label(left, text="텔레그램 주문을 우체국 계약소포로", bg=BG, fg=MUTE, font=(FONT[0], 11)).pack(anchor="w", pady=(2, 0))
+        tk.Label(left, text=f"텔레그램 주문을 우체국 계약소포로  ·  버전 {self.version}", bg=BG, fg=MUTE, font=(FONT[0], 11)).pack(anchor="w", pady=(2, 0))
         right = tk.Frame(head, bg=BG)
         right.pack(side="right")
         self.stats = {}
@@ -767,6 +773,35 @@ class App:
         ttk.Button(bar, text="저장", style="Ink.TButton", command=ok).pack(side="right", padx=(0, 8))
         win.bind("<Return>", ok)
 
+    def reparse_missing_address(self):
+        """주소 칸이 비어 있고 메모에 주소가 들어간 주문을 새 규칙으로 다시 읽습니다."""
+        fixed = []
+        for o in self.orders:
+            if o.get("address") or not o.get("memo") or o.get("status") == "완료":
+                continue
+            n = op.parse_one(o["memo"], self.cfg.get("products") or [])
+            if n.get("address"):
+                o["address"] = n["address"]
+                o["zip"] = o.get("zip") or n.get("zip", "")
+                left = n.get("memo", "")
+                if n.get("name") and n["name"] != o.get("name"):  # 이름으로 잘못 잡힌 낱말은 메모로 돌려놓음
+                    left = (n["name"] + " " + left).strip()
+                if n.get("item") and not o.get("item"):
+                    o["item"] = n["item"]
+                elif n.get("item") and n["item"] != o.get("item"):
+                    left = (n["item"] + " " + left).strip()
+                o["memo"] = left
+                o.pop("addr_ok", None)
+                fixed.append(o)
+        if fixed:
+            self.save_orders()
+            if self.cfg.get("kakao"):
+                def work(lst=fixed):
+                    notes = af.check_all(lst, self.cfg["kakao"])
+                    self.ui_q.put(("rechecked", [f"예전 주문 {len(lst)}건의 주소를 다시 읽었어요."] + notes))
+                threading.Thread(target=work, daemon=True).start()
+        return len(fixed)
+
     def selected(self):
         """체크한 주문이 있으면 그것들, 없으면 표에서 고른(파랗게 칠한) 줄."""
         ids = self.checked or set(self.tree.selection())
@@ -978,7 +1013,7 @@ class App:
                             return
                         self.say("업데이트 완료. 프로그램을 다시 켜면 적용돼요.")
                     else:
-                        self.say("이미 최신 버전이에요.")
+                        self.say(f"이미 최신 버전이에요. (버전 {getattr(self, 'version', '?')})")
                 elif kind == "upd_fail":
                     self.up_btn.config(state="normal", text="업데이트")
                     self.say(f"업데이트를 받지 못했어요 (인터넷 확인): {m[1]}")
