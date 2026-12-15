@@ -208,6 +208,7 @@ def check(order, key):
     if not key or not order.get("address"):
         return ""
     order.pop("addr_guess", None)
+    order.pop("jibun", None)
     base, detail = split_base(order["address"])
     try:
         cands = _candidates(key, base)
@@ -258,11 +259,15 @@ def check(order, key):
         order["address"] = (road + (" " + detail if detail else "")).strip()
         order["addr_ok"] = True
         order["addr_guess"] = True
+        if jibun:
+            order["jibun"] = jibun
         if zipc:
             order["zip"] = zipc
         return (f"⚠️ 주소가 확실하지 않아 가장 비슷한 주소로 바꿨어요 (꼭 확인): {base} → {road} ({zipc})"
                 + ("" if same_num else " ※ 건물번호가 달라요"))
     order.pop("addr_cands", None)
+    if jibun:
+        order["jibun"] = jibun  # 우체국 검색이 도로명으로 안 될 때 지번으로도 찾기
     new_addr = (road + (" " + detail if detail else "")).strip()
     nb = _norm(base).replace(" ", "")
     changed = not any(c and (_norm(c).replace(" ", "") == nb or _norm(c).replace(" ", "").endswith(nb)) for c in (road, jibun))
