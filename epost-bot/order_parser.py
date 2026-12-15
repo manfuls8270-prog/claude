@@ -73,7 +73,7 @@ def parse_labeled(text):
 
 
 def parse_one(text, products=()):
-    order = {"name": "", "phone": "", "address": "", "zip": "", "item": "", "qty": "1", "memo": ""}
+    order = {"name": "", "phone": "", "address": "", "zip": "", "item": "", "qty": "1", "weight": "", "memo": ""}
     lab = parse_labeled(text)
     order.update({k: v for k, v in lab.items() if v})
 
@@ -175,6 +175,11 @@ def parse_one(text, products=()):
                 rest = rest.replace(tok, " ", 1)
                 break
 
+    # 중량 ('10kg', '5 키로') → 중량 칸
+    m = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:kg|KG|Kg|키로|킬로)(?![A-Za-z가-힣])", rest)
+    if m:
+        order["weight"] = m.group(1)
+        rest = rest[:m.start()] + " " + rest[m.end():]
     # 남은 글은 메모로
     if not order["memo"]:
         left = re.sub(r"\s+", " ", rest).strip(" ,-/")

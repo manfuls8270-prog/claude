@@ -36,10 +36,10 @@ FONT = ("맑은 고딕", 11) if sys.platform == "win32" else ("TkDefaultFont", 1
 
 FIELDS = [  # (키, 표 제목, 폭)
     ("status", "상태", 100), ("name", "받는 분", 80), ("phone", "전화", 130), ("zip", "우편번호", 70),
-    ("address", "주소", 300), ("item", "상품", 110), ("qty", "수량", 45), ("memo", "메모", 140),
+    ("address", "주소", 300), ("item", "상품", 110), ("qty", "수량", 45), ("weight", "중량(kg)", 70), ("memo", "메모", 130),
     ("tracking", "송장번호", 115), ("source", "들어온 곳", 75),
 ]
-EDITABLE = ["name", "phone", "zip", "address", "item", "qty", "memo"]
+EDITABLE = ["name", "phone", "zip", "address", "item", "qty", "weight", "memo"]
 LABEL = dict((k, t) for k, t, _ in FIELDS)
 
 # 색 (따뜻한 흰 바탕 · 먹색 · 토마토색 포인트)

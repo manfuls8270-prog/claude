@@ -360,6 +360,46 @@ def fill_address_popup(page, bases, detail, jibun=""):
     return base, query
 
 
+def fill_weight(page, kg):
+    """중량(kg) 칸이 있으면 넣습니다. (칸 이름은 녹화로 확인 전 — 이름에 Wght/Weight/중량 이 든 입력칸을 찾음)"""
+    if not kg:
+        return False
+    sel = ('[id*="safaf001k06_form"][id*="Wght"][id$="_input"], '
+           '[id*="safaf001k06_form"][id*="Weight"][id$="_input"], '
+           '[id*="safaf001k06_form"][id*="Wgt"][id$="_input"]')
+    try:
+        box = page.locator(sel)
+        for k in range(min(box.count(), 4)):
+            b = box.nth(k)
+            if b.is_visible():
+                b.click()
+                b.fill(str(kg))
+                b.press("Tab")
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def fill_memo(page, memo):
+    """메모(k10, k12 같은 코드) 칸이 있으면 넣습니다. (칸 이름은 녹화로 확인 전 — Memo/Rmk/Remark/Bigo 가 든 입력칸)"""
+    if not memo:
+        return False
+    sel = ", ".join(f'[id*="safaf001k06_form"][id*="{k}"][id$="_input"]' for k in ("Memo", "Rmk", "Remark", "Bigo", "Etc"))
+    try:
+        box = page.locator(sel)
+        for k in range(min(box.count(), 4)):
+            b = box.nth(k)
+            if b.is_visible():
+                b.click()
+                b.fill(memo)
+                b.press("Tab")
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def fill_one(page, o):
     """주문 1건을 개별등록 화면에 입력합니다 (등록 버튼 전까지)."""
     open_form(page)
@@ -373,6 +413,8 @@ def fill_one(page, o):
         el(page, AMT_CHECK).click(timeout=5000)
     except Exception:
         pass
+    fill_weight(page, o.get("weight") or "")
+    fill_memo(page, o.get("memo") or "")
     item = o.get("item") or ""
     qty = str(o.get("qty") or "1")
     if qty not in ("", "1"):
