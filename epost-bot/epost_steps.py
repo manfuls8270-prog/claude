@@ -1,6 +1,8 @@
 """우체국 계약소포(biz.epost.go.kr) '개별등록' 화면에서 누를 칸과 버튼입니다.
 
-사장님 녹화(2026-12-14)를 바탕으로 만들었습니다.
+사장님 녹화(2026-12-14, 2026-12-15)를 바탕으로 만들었습니다.
+2026-12-15 녹화: 실중량(ipbRealWeight) 10 → 이름 → 우편번호검색('완산6길 29') → 상세주소 '(완산동, 궁전맨션) 102동 501호'
+→ 전화 → 주문인 정보와 동일 → 상품명 'k1 초록색' → 내용물추가 → [등록](btnMultiReg2) → 목록 전체 선택 → [라벨인쇄].
 화면 요소의 id 가운데 창 번호(예: winSHIP_1_1_0_953)는 열 때마다 바뀔 수 있어서,
 id 의 '끝부분'으로 찾습니다.
 """
@@ -21,6 +23,7 @@ CUST_PHONE = F + "Div01_ipbPhone_input"             # 주문인 전화
 RECV_NAME = F + "Div02_ipbReceiverName_input"       # 받는 분 이름
 AMT_CHECK = F + "grdMultiAddAmt_body_gridrow_0_cell_0_0_controlcheckbox_chkimg"
 PRODUCT = F + "Div03_ipbProductName_input"          # 상품(내용물) 이름
+WEIGHT = F + "Div00_ipbRealWeight_input"            # 실중량(kg)  — 녹화(2026-12-15)
 CONT_ALL = F + "grdMultiAddCont_head_gridrow_-1_cell_-1_0_controlcheckbox_chkimg"
 REG_BTN = F + "btnMultiReg"                         # 등록 버튼
 Z = "retrieveCustInfoZipcd_form_"                   # 우편번호검색 창
@@ -311,6 +314,29 @@ def click_result(page, query):
         return False
 
 
+def _value(box):
+    try:
+        return box.input_value(timeout=1500) or ""
+    except Exception:
+        return ""
+
+
+def detail_text(current, detail, hints=""):
+    """상세주소 칸의 글. 사이트가 미리 넣어 준 '(완산동, 궁전맨션)' 은 살리고, 겹치지 않는 동·호수만 뒤에 붙임.
+    예: ('(완산동, 궁전맨션)', '궁전맨션 102동 501호') → '(완산동, 궁전맨션) 102동 501호'"""
+    current, detail = (current or "").strip(), (detail or "").strip()
+    m = re.match(r"^\(.*?\)", current)
+    if not m:
+        return detail or " "
+    paren = m.group(0)
+    inside = re.sub(r"[(),\s]", " ", paren).split()
+    known = set((detail + " " + (hints or "")).replace(",", " ").replace("(", " ").replace(")", " ").split())
+    if hints and not (set(inside) & known):  # 이 주소와 상관없는 글(전에 남은 것)이면 버림
+        return detail or " "
+    rest = [w for w in re.sub(r"[()]", " ", detail).replace(",", " ").split() if w not in inside]
+    return (paren + " " + " ".join(rest)).strip()
+
+
 def fill_address_popup(page, bases, detail, jibun=""):
     """bases: 검색해 볼 기본 주소들(정확한 것부터). 찾은 기본 주소를 돌려줍니다."""
     if isinstance(bases, str):
@@ -344,8 +370,8 @@ def fill_address_popup(page, bases, detail, jibun=""):
     base, query = found
     click_result(page, query)  # 검색된 주소 줄을 누름
     d = el(page, ZIP_DETAIL)
-    d.click()
-    d.fill(detail or " ")
+    d.dblclick()
+    d.fill(detail_text(_value(d), detail, " ".join([base, jibun or "", query])))
     d.press("Enter")
     page.wait_for_timeout(800)
     # 우편번호검색 창이 아직 떠 있으면 '확인/적용/선택' 버튼을 찾아 누릅니다
@@ -361,81 +387,62 @@ def fill_address_popup(page, bases, detail, jibun=""):
 
 
 def fill_weight(page, kg):
-    """중량(kg) 칸이 있으면 넣습니다. (칸 이름은 녹화로 확인 전 — 이름에 Wght/Weight/중량 이 든 입력칸을 찾음)"""
+    """실중량(kg) 칸에 무게를 넣습니다."""
     if not kg:
         return False
-    sel = ('[id*="safaf001k06_form"][id*="Wght"][id$="_input"], '
-           '[id*="safaf001k06_form"][id*="Weight"][id$="_input"], '
-           '[id*="safaf001k06_form"][id*="Wgt"][id$="_input"]')
     try:
-        box = page.locator(sel)
-        for k in range(min(box.count(), 4)):
-            b = box.nth(k)
-            if b.is_visible():
-                b.click()
-                b.fill(str(kg))
-                b.press("Tab")
-                return True
+        b = el(page, WEIGHT)
+        b.click(timeout=5000)
+        b.fill(str(kg))
+        b.press("Tab")
+        return True
     except Exception:
-        pass
-    return False
-
-
-def fill_memo(page, memo):
-    """메모(k10, k12 같은 코드) 칸이 있으면 넣습니다. (칸 이름은 녹화로 확인 전 — Memo/Rmk/Remark/Bigo 가 든 입력칸)"""
-    if not memo:
         return False
-    sel = ", ".join(f'[id*="safaf001k06_form"][id*="{k}"][id$="_input"]' for k in ("Memo", "Rmk", "Remark", "Bigo", "Etc"))
-    try:
-        box = page.locator(sel)
-        for k in range(min(box.count(), 4)):
-            b = box.nth(k)
-            if b.is_visible():
-                b.click()
-                b.fill(memo)
-                b.press("Tab")
-                return True
-    except Exception:
-        pass
-    return False
 
 
-def fill_one(page, o):
-    """주문 1건을 개별등록 화면에 입력합니다 (등록 버튼 전까지)."""
+def product_text(o):
+    """상품명 칸에 넣을 글: 메모의 코드(k10 등) + 상품 이름 (+ 수량). 예: 'k10 로얄토마토', 'k3 토마토 2박스'"""
+    codes = re.findall(r"(?<![A-Za-z])[A-Za-z]{1,3}\d{1,4}(?!\d)", o.get("memo") or "")
+    item = o.get("item") or ""
+    qty = str(o.get("qty") or "1")
+    if qty not in ("", "1"):
+        item = f"{item} {qty}박스".strip()
+    return " ".join(codes + [item]).strip()
+
+
+def fill_one(page, o, default_kg=""):
+    """주문 1건을 개별등록 화면에 입력합니다 (등록 버튼 전까지). 녹화(2026-12-15) 순서."""
     open_form(page)
+    fill_weight(page, o.get("weight") or default_kg)
     type_into(page, CUST_NAME, o["name"])
     alts = [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
     fill_address(page, o["address"], alts, o.get("jibun", ""))
     type_into(page, CUST_PHONE, o["phone"])
     page.get_by_text("주문인 정보와 동일").first.click()
     page.wait_for_timeout(500)
-    try:
-        el(page, AMT_CHECK).click(timeout=5000)
-    except Exception:
-        pass
-    fill_weight(page, o.get("weight") or "")
-    fill_memo(page, o.get("memo") or "")
-    item = o.get("item") or ""
-    qty = str(o.get("qty") or "1")
-    if qty not in ("", "1"):
-        item = f"{item} {qty}박스".strip()
-    type_into(page, PRODUCT, item)
+    type_into(page, PRODUCT, product_text(o))
     page.get_by_text("내용물추가").first.click()
-    page.wait_for_timeout(500)
-    try:
-        el(page, CONT_ALL).click(timeout=5000)
-    except Exception:
-        pass
+    page.wait_for_timeout(800)
+
+
+def reg_button(page):
+    """[등록] 버튼 (화면에 따라 btnMultiReg / btnMultiReg2)."""
+    b = page.locator('[id*="safaf001k06_form_btnMultiReg"]').get_by_text("등록", exact=True)
+    for k in range(b.count()):
+        if b.nth(k).is_visible():
+            return b.nth(k)
+    return el(page, REG_BTN)
 
 
 HOOK_JS = """(suffix) => {
-  const b = document.querySelector('[id$="' + suffix + '"]');
-  if (!b) return false;
-  if (!b.__claudeHook) {
-    b.__claudeHook = 1;
-    b.addEventListener('mousedown', () => { window.__regClicks = (window.__regClicks || 0) + 1; }, true);
+  const bs = document.querySelectorAll('[id*="safaf001k06_form_btnMultiReg"]');
+  for (const b of bs) {
+    if (!b.__claudeHook) {
+      b.__claudeHook = 1;
+      b.addEventListener('mousedown', () => { window.__regClicks = (window.__regClicks || 0) + 1; }, true);
+    }
   }
-  return true;
+  return bs.length > 0;
 }"""
 
 
@@ -457,7 +464,7 @@ def wait_user_register(page, timeout_sec=900):
 
 
 MAIN_ALL = "_form_div_contents_div_work_grdMain_head_gridrow_-1_cell_-1_0GridCellContainerElement"
-PRINT_WORDS = ("운송장출력", "송장출력", "라벨출력", "운송장 출력", "송장 출력", "라벨 출력", "출력")
+PRINT_WORDS = ("라벨인쇄", "라벨 인쇄", "운송장출력", "라벨출력")
 
 
 def select_all_and_print(page, notify, confirm=True):
@@ -467,27 +474,47 @@ def select_all_and_print(page, notify, confirm=True):
     except Exception:
         notify("ℹ️ 목록 '전체 선택' 칸을 찾지 못했어요. 크롬에서 직접 선택해 주세요.")
     if confirm:
-        notify("🖨 모두 등록했어요. 크롬에서 목록을 확인하고 [라벨 인쇄] 를 눌러 주세요.")
+        notify("🖨 모두 등록했어요. 크롬에서 목록이 모두 선택됐는지 확인하고 [라벨인쇄] 를 눌러 주세요.")
         return
     for w in PRINT_WORDS:
         b = page.get_by_text(w, exact=True)
         if b.count():
-            b.first.click()
-            notify(f"🖨 [{w}] 버튼을 눌렀어요. 인쇄 창을 확인해 주세요.")
+            b.first.click()  # 라벨인쇄 → 새 창(인쇄 미리보기)과 라벨 파일 내려받기
+            notify(f"🖨 [{w}] 버튼을 눌렀어요. 새로 뜬 인쇄 창에서 인쇄해 주세요.")
             return
     notify("🖨 인쇄 버튼을 찾지 못했어요. 크롬에서 [라벨 인쇄] 를 직접 눌러 주세요.")
+
+
+def save_downloads(page, notify):
+    """[라벨인쇄] 때 내려받는 라벨 파일을 프로그램 폴더의 '라벨파일' 에 저장합니다 (크롬을 닫아도 남도록)."""
+    if getattr(page, "_claude_dl", False):
+        return
+    page._claude_dl = True
+    from pathlib import Path
+    folder = Path(__file__).resolve().parent / "라벨파일"
+
+    def on_dl(d):
+        try:
+            folder.mkdir(exist_ok=True)
+            name = time.strftime("%Y%m%d_%H%M%S_") + (d.suggested_filename or "label")
+            d.save_as(str(folder / name))
+            notify(f"📄 라벨 파일을 저장했어요: 라벨파일\\{name}")
+        except Exception:
+            pass
+    page.on("download", on_dl)
 
 
 def register_all(page, orders, sender, notify, confirm=True):
     """주문들을 한 건씩 입력·등록한 뒤, 마지막에 한 번에 라벨 인쇄로 넘어갑니다.
     결과: 주문마다 '' (등록) 또는 None (못 함)"""
-    results = _register_each(page, orders, notify, confirm)
+    save_downloads(page, notify)
+    results = _register_each(page, orders, notify, confirm, (sender or {}).get("weight_kg", ""))
     if any(r is not None for r in results):
         select_all_and_print(page, notify, confirm)
     return results
 
 
-def _register_each(page, orders, notify, confirm):
+def _register_each(page, orders, notify, confirm, default_kg=""):
     log = []
     watch_dialogs(page, log)
     results = []
@@ -495,7 +522,7 @@ def _register_each(page, orders, notify, confirm):
         tag = f"[{i}/{len(orders)}] {o['name']}"
         try:
             log.clear()
-            fill_one(page, o)
+            fill_one(page, o, default_kg)
             if confirm:
                 notify(f"✍️ {tag} 입력했어요. 크롬 화면을 확인하고 [등록] 을 눌러 주세요. (15분 기다려요)")
                 if not wait_user_register(page):
@@ -503,7 +530,7 @@ def _register_each(page, orders, notify, confirm):
                     results += [None] * (len(orders) - len(results))
                     break
             else:
-                el(page, REG_BTN).click()
+                reg_button(page).click()
                 page.wait_for_timeout(2500)
             msg = (" / 알림: " + " | ".join(log)) if log else ""
             notify(f"✅ {tag} 등록{msg}")

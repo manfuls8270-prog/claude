@@ -1,6 +1,6 @@
 {
- "version": 32,
- "note": "중량(10kg)은 중량 칸으로, k10 같은 코드는 메모로",
+ "version": 33,
+ "note": "새 녹화 반영: 실중량 칸, 상품명에 코드(k10), 등록 버튼, 상세주소, 라벨인쇄",
  "files": [
   "CLAUDE.md",
   "address_fix.py",
