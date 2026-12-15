@@ -1,6 +1,6 @@
 {
- "version": 22,
- "note": "로고 바탕 자동 제거 + 농장 초록색으로 화면 통일",
+ "version": 23,
+ "note": "로고를 선명하게 (부드럽게 줄이기)",
  "files": [
   "CLAUDE.md",
   "address_fix.py",

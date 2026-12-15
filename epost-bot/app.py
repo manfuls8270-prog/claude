@@ -284,14 +284,74 @@ def save_excel(orders, tag="주문"):
     return path
 
 
+def _resample(line, n):
+    """한 줄의 색 값들을 n 개로 부드럽게 줄입니다 (면적 평균 → 글자·선이 깨지지 않음)."""
+    L = len(line)
+    if n >= L:
+        return line[:]
+    step = L / n
+    out = []
+    for i in range(n):
+        a, b = i * step, (i + 1) * step
+        acc = [0.0, 0.0, 0.0]
+        j = int(a)
+        while j < b and j < L:
+            wgt = min(b, j + 1) - max(a, j)
+            c = line[j]
+            acc[0] += c[0] * wgt
+            acc[1] += c[1] * wgt
+            acc[2] += c[2] * wgt
+            j += 1
+        out.append((acc[0] / step, acc[1] / step, acc[2] / step))
+    return out
+
+
+def _scaled_logo(root, path, height):
+    """로고를 선명하게 줄인 그림 (한 번 만들면 logo_view.png 로 저장해 다음부터 빠르게)."""
+    cache = Path(path).with_name("logo_view.png")
+    try:
+        if cache.exists() and cache.stat().st_mtime >= Path(path).stat().st_mtime:
+            img = tk.PhotoImage(master=root, file=str(cache))
+            if img.height() == height:
+                return img
+    except Exception:
+        pass
+    try:  # Pillow 가 있으면 그걸로
+        from PIL import Image
+        im = Image.open(path).convert("RGB")
+        m = 3 if min(im.size) > 40 else 0
+        im = im.crop((m, m, im.width - m, im.height - m))
+        im = im.resize((max(1, round(im.width * height / im.height)), height), Image.LANCZOS)
+        im.save(cache)
+        return tk.PhotoImage(master=root, file=str(cache))
+    except Exception:
+        pass
+    src = tk.PhotoImage(master=root, file=str(path))
+    w, h = src.width(), src.height()
+    m = 3 if min(w, h) > 40 else 0
+    raw = root.tk.splitlist(root.tk.call(src, "data"))
+    rows = []
+    for r in raw[m:h - m]:
+        px = root.tk.splitlist(r)[m:w - m]
+        rows.append([(int(p[1:3], 16), int(p[3:5], 16), int(p[5:7], 16)) for p in px])
+    H = min(height, len(rows))
+    W = max(1, round(len(rows[0]) * H / len(rows)))
+    rows = [_resample(r, W) for r in rows]  # 가로로 줄이고
+    cols = [_resample([r[x] for r in rows], H) for x in range(W)]  # 세로로 줄임
+    out = tk.PhotoImage(master=root, width=W, height=H)
+    data = " ".join("{" + " ".join("#%02x%02x%02x" % tuple(int(round(v)) for v in cols[x][y]) for x in range(W)) + "}"
+                    for y in range(H))
+    out.put(data, to=(0, 0))
+    try:
+        out.write(str(cache), format="png")
+    except Exception:
+        pass
+    return out
+
+
 def make_logo(root, path, height):
-    """로고 그림을 높이에 맞게 줄이고, 가장자리와 이어진 바탕(회색/흰색)을 투명하게 만듭니다."""
-    img = tk.PhotoImage(master=root, file=str(path))
-    w, h = img.width(), img.height()
-    m = 3 if min(w, h) > 40 else 0  # 가장자리 테두리 선 잘라냄
-    n = max(1, -(-(h - 2 * m) // height))
-    out = tk.PhotoImage(master=root)
-    out.tk.call(out, "copy", img, "-from", m, m, w - m, h - m, "-subsample", n, n)
+    """로고 그림을 선명하게 줄이고, 가장자리와 이어진 바탕(회색/흰색)을 투명하게 만듭니다."""
+    out = _scaled_logo(root, path, height)
     W, H = out.width(), out.height()
 
     def px(x, y):
@@ -301,7 +361,7 @@ def make_logo(root, path, height):
     bg = tuple(sorted(c[i] for c in corners)[1] for i in range(3))
 
     def is_bg(c):  # 바탕색과 비슷하고 색이 거의 없는(회색·흰색) 점
-        return sum(abs(c[i] - bg[i]) for i in range(3)) < 60 and max(c) - min(c) < 30
+        return sum(abs(c[i] - bg[i]) for i in range(3)) < 45 and max(c) - min(c) < 24
     seen = set()
     stack = [(x, y) for x in range(W) for y in (0, H - 1)] + [(x, y) for y in range(H) for x in (0, W - 1)]
     while stack:
@@ -314,7 +374,6 @@ def make_logo(root, path, height):
         out.transparency_set(x, y, True)
         stack += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
     return out
-
 
 def open_path(p):
     try:
@@ -559,7 +618,7 @@ class App:
         img = None
         if LOGO.exists():
             try:
-                img = make_logo(self.root, LOGO, 60)
+                img = make_logo(self.root, LOGO, 64)
             except Exception:
                 img = None
         if img:
@@ -596,6 +655,10 @@ class App:
         except Exception as e:
             messagebox.showerror("로고", f"이 그림은 열 수 없어요: {e}")
             return
+        try:
+            (HERE / "logo_view.png").unlink()
+        except Exception:
+            pass
         self.load_logo()
         self.say("농장 로고를 넣었어요. 바꾸려면 로고를 한 번 누르세요.")
 
