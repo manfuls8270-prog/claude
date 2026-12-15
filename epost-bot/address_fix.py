@@ -60,6 +60,24 @@ def _street(a):
     return re.sub(r"(산\s?)?\d+(?:-\d+)?(?:번지)?\s*$", "", (a or "").strip()).strip()
 
 
+KNUM = "영일이삼사오육칠팔구"
+
+
+def road_variants(w):
+    """숫자·점이 들어간 도로 이름의 다른 표기 (예: 3.1만세로 → 3·1만세로, 31만세로, 삼일만세로, 만세로)."""
+    if not w or not re.search(r"\d", w):
+        return []
+    out = [w.replace(".", "·"), w.replace("·", "."), re.sub(r"[.·]", "", w),
+           re.sub(r"\d", lambda m: KNUM[int(m.group())], re.sub(r"[.·]", "", w)),
+           re.sub(r"^[\d.·]+", "", w)]
+    return [v for v in dict.fromkeys(out) if v and v != w and len(v) >= 2]
+
+
+def _numval(a):
+    m = re.match(r"(\d+)", _num(a) or "")
+    return int(m.group(1)) if m else None
+
+
 def _log(line):
     """주소 확인 과정을 '주소확인기록.txt' 에 남깁니다 (문제 생길 때 원인 찾기용, 최근 300줄)."""
     try:
@@ -71,7 +89,7 @@ def _log(line):
         pass
 
 
-def _candidates(key, base, max_calls=18):
+def _candidates(key, base, max_calls=26):
     """여러 방법으로 검색해서 후보 [(도로명주소, 지번주소, 우편번호)] 를 모읍니다.
     1) 그대로  2) 장소(키워드) 검색  3) 도로 이름을 한 글자씩 줄여 검색
     4) 주변에서 찾은 도로 이름 + 건물번호로 다시 검색  5) 뒤 낱말을 줄여 검색"""
@@ -113,9 +131,18 @@ def _candidates(key, base, max_calls=18):
     ask("address", base, analyze_type="similar", size=10)
     if not good():
         ask("keyword", base, size=10)
+    # 도로 이름에 숫자·점이 있으면 다른 표기로도 검색 (3.1만세로 → 삼일만세로 등)
+    if not good():
+        for v in road_variants(road_w):
+            ask("address", " ".join(area + [v, num]).strip(), analyze_type="similar", size=10)
+            if good():
+                break
+            ask("keyword", " ".join(area + [v]).strip(), size=15)
+            if good():
+                break
     # 도로 이름을 뒤에서 한 글자씩 줄여 검색 (동대고로 → 동대고 → 동대)
     if not good() and road_w and len(road_w) >= 3:
-        stems = [road_w[:k] for k in range(len(road_w) - 1, 1, -1)]
+        stems = [road_w[:k] for k in range(len(road_w) - 1, 1, -1) if not re.search(r"[\d.·]$", road_w[:k])]
         if len(road_w) >= 4:
             stems.append(road_w[1:])  # 앞 글자에 오타가 있을 때 (예: 공펑로 → 펑로)
         for stem in stems:
@@ -136,6 +163,20 @@ def _candidates(key, base, max_calls=18):
                     ask("address", f"{st} {num}", size=5)
             if good():
                 break
+    # 그래도 같은 번호가 없으면, 찾은 비슷한 도로에서 번호가 가장 가까운 건물 주소를 모아 둠
+    if not good() and num:
+        roads = []
+        for r, j, z in list(out):
+            st = _street(r)
+            if st and st not in roads and _sim(_street(base), st) >= 0.45:
+                roads.append(st)
+        for st in sorted(roads, key=lambda x: -_sim(_street(base), x))[:2]:
+            ask("address", f"{st} {num}", size=5)
+            ask("keyword", st, size=15)
+    if not out:  # 읍·면·동 + 도로 이름 끝부분(예: 만세로)으로 장소 검색
+        tail = re.sub(r"^[\d.·]+", "", road_w)
+        if tail and len(tail) >= 2:
+            ask("keyword", " ".join(area + [tail]).strip(), size=15)
     if not out:  # 뒤에서부터 한 낱말씩 줄여 가며 다시
         for n in range(len(words) - 1, 1, -1):
             ask("address", " ".join(words[:n]), analyze_type="similar", size=10)
@@ -194,7 +235,12 @@ def check(order, key):
             same = 1 if (num and _num(c) == num) else 0
             best = max(best, same + _sim(_street(base), _street(c)))
         return best
-    scored = sorted(((score(r, j), r, j, z) for r, j, z in cands), key=lambda x: -x[0])
+    nv = _numval(base)
+
+    def near(r):  # 같은 점수면 건물번호가 가까운 것 먼저
+        v = _numval(r)
+        return abs(v - nv) if (v is not None and nv is not None) else 99999
+    scored = sorted(((score(r, j), r, j, z) for r, j, z in cands), key=lambda x: (-round(x[0], 2), near(x[1])))
     uniq = []
     for sc, r, j, z in scored:  # 같은 주소 중복 제거, 최대 6개
         if r not in [u[0] for u in uniq]:

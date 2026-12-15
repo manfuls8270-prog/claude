@@ -135,6 +135,15 @@ def search_queries(base):
         i = words.index(road[-1])
         qs.append(" ".join(words[i:]))
         qs.append("".join(words[i:]))  # 녹화 때처럼 붙여 쓴 형태 '자천6길14'
+        try:  # '3.1만세로' → '3·1만세로', '삼일만세로' 같은 다른 표기
+            from address_fix import road_variants
+            short = re.sub(r"^[\d.·]+", "", road[-1])  # '만세로' 만으로는 다른 동네가 나올 수 있어 뺌
+            for v in road_variants(road[-1]):
+                if v != short:
+                    qs.append(" ".join(words[:i] + [v] + words[i + 1:]))
+                    qs.append(" ".join([v] + words[i + 1:]))
+        except Exception:
+            pass
     return list(dict.fromkeys(q for q in qs if q))
 
 
@@ -167,7 +176,17 @@ def fill_address(page, address, alts=()):
     base = fill_address_popup(page, bases, detail)
     after = addr_value(page)
     key = key_word(base)
-    if not after or (after == before and before) or (key and key not in after.replace(" ", "")):
+    def has_key(text):
+        if not key:
+            return True
+        t = re.sub(r"[\s.·]", "", text)
+        try:
+            from address_fix import road_variants
+            keys = [key] + road_variants(key)
+        except Exception:
+            keys = [key]
+        return any(re.sub(r"[.·]", "", k) in t for k in keys)
+    if not after or (after == before and before) or not has_key(after):
         raise RuntimeError(f"주소가 제대로 들어가지 않았어요: {base}")
 
 
