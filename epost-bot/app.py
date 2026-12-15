@@ -261,6 +261,10 @@ class Worker(threading.Thread):
                 if self.ep is None:
                     c = self.cfg
                     self.ep = Epost(c["url"], c["show_browser"], c["user_id"], c["password"], c["auto_login"], c["confirm"])
+                if self.cfg.get("kakao"):  # 우체국 검색용 지번 주소를 카카오맵에서 미리 확인
+                    for o in orders:
+                        if not o.get("jibun"):
+                            o["jibun"] = af.lookup_jibun(o.get("address", ""), self.cfg["kakao"])
                 nums = self.ep.issue(orders, self.cfg["sender"], note) or []
                 self.ui_q.put(("done", ids, nums))
             except NotReady:

@@ -348,4 +348,25 @@ def pick(order, idx):
     order["address"], order["zip"], order["addr_ok"] = addr, zipc, True
     order.pop("addr_cands", None)
     order.pop("addr_guess", None)
+    order.pop("jibun", None)  # 주소가 바뀌었으니 지번은 등록 전에 다시 찾음
     return True
+
+
+def lookup_jibun(address, key):
+    """도로명 주소의 지번 주소를 카카오맵에서 찾습니다 (우체국 검색용). 못 찾으면 ''."""
+    if not key or not address:
+        return ""
+    base, _ = split_base(address)
+    num = _num(base)
+    try:
+        for q in [base] + [f"{v} {num}" for v in road_variants(_street(base).split()[-1] if _street(base) else "")]:
+            docs = _get("address", key, query=q, size=5)
+            for d in docs:
+                road = (d.get("road_address") or {}).get("address_name", "")
+                jib = (d.get("address") or {}).get("address_name", "")
+                if jib and (not num or _num(road) == num or _num(jib) == num or len(docs) == 1):
+                    _log(f"[지번] {base} → {jib}")
+                    return jib
+    except Exception as e:
+        _log(f"[지번] {base} 실패: {e}")
+    return ""
