@@ -11,6 +11,8 @@ REGION = re.compile(
     r"(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청|전북|전남|전라|"
     r"경북|경남|경상|제주)\S*"
 )
+# 도/광역시 없이 '화성시 향남읍 …', '포항시 북구 …' 처럼 시·군부터 쓴 주소
+CITY = re.compile(r"(?:(?<=\s)|^)[가-힣]{1,4}(?:시|군)\s+[가-힣0-9.]+(?:구|읍|면|동|가|로|길)(?=\s|$)")
 LABELS = {
     "name": ["받는분", "받는사람", "받는 분", "받는 사람", "수취인", "이름", "성함", "고객"],
     "phone": ["전화번호", "전화", "연락처", "휴대폰", "핸드폰", "번호"],
@@ -111,7 +113,7 @@ def parse_one(text, products=()):
     if not order["address"]:
         lines = [l.strip() for l in rest.splitlines() if l.strip()]
         for i, line in enumerate(lines):
-            m = REGION.search(line)
+            m = REGION.search(line) or CITY.search(line)
             if m:
                 addr = line[m.start():].strip()
                 # 다음 줄이 상세주소(동/호/층)처럼 보이면 붙입니다

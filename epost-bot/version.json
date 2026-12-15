@@ -1,6 +1,6 @@
 {
- "version": 16,
- "note": "틀린 주소 표시(확인 필요) + 색깔 설명",
+ "version": 17,
+ "note": "경기 없이 시·군부터 쓴 주소도 인식 (예: 화성시 향남읍 …)",
  "files": [
   "CLAUDE.md",
   "address_fix.py",
