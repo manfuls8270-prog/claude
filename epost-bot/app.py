@@ -359,7 +359,7 @@ class App:
         lg.pack(fill="x", padx=24, pady=(0, 10))
         tk.Label(lg, text="색깔 설명", bg=CARD, fg=MUTE, font=(FONT[0], 9, "bold")).pack(side="left", padx=(0, 10))
         for bg, fg, txt in ((BAD_BG, BAD_FG, "확인 필요 · 주소를 못 찾음/빠진 항목 (등록 안 됨)"),
-                            (FIX_BG, FIX_FG, "주소 자동 수정 · 맞는지 확인"),
+                            (FIX_BG, FIX_FG, "주소 자동 수정(오타·추측) · 맞는지 꼭 확인"),
                             (BUSY_BG, BUSY_FG, "우체국 입력 중"),
                             (CARD, DIM, "완료"),
                             (CARD, TEXT, "출력 대기")):

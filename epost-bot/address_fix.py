@@ -166,6 +166,7 @@ def check(order, key):
     """
     if not key or not order.get("address"):
         return ""
+    order.pop("addr_guess", None)
     base, detail = split_base(order["address"])
     try:
         cands = _candidates(key, base)
@@ -205,11 +206,20 @@ def check(order, key):
     # 건물번호가 정확히 같고, 도로명(또는 동네 이름)이 충분히 비슷할 때만 자동으로 고침
     confident = same_num and (best - 1) >= 0.65 and (best - second >= 0.05 or second < 1)
     if not confident:
-        order["addr_ok"] = False
-        return f"⚠️ 주소가 확실하지 않아요: {base} → 후보 중에서 골라 주세요"
+        # 확실하진 않아도 우체국 우편번호 검색이 되도록 가장 비슷한 주소로 바꿔 두고, 주황색(확인 필요)으로 표시.
+        # 후보(addr_cands)는 남겨 두어 텔레그램 버튼/고치기 창에서 다른 걸 고를 수 있음.
+        order["addr_orig"] = order["address"]
+        order["address"] = (road + (" " + detail if detail else "")).strip()
+        order["addr_ok"] = True
+        order["addr_guess"] = True
+        if zipc:
+            order["zip"] = zipc
+        return (f"⚠️ 주소가 확실하지 않아 가장 비슷한 주소로 바꿨어요 (꼭 확인): {base} → {road} ({zipc})"
+                + ("" if same_num else " ※ 건물번호가 달라요"))
     order.pop("addr_cands", None)
     new_addr = (road + (" " + detail if detail else "")).strip()
-    changed = _norm(base) != _norm(road) and _norm(base) != _norm(jibun)
+    nb = _norm(base).replace(" ", "")
+    changed = not any(c and (_norm(c).replace(" ", "") == nb or _norm(c).replace(" ", "").endswith(nb)) for c in (road, jibun))
     order["addr_ok"] = True
     if zipc:
         order["zip"] = zipc
@@ -240,4 +250,5 @@ def pick(order, idx):
     order.setdefault("addr_orig", order.get("address", ""))
     order["address"], order["zip"], order["addr_ok"] = addr, zipc, True
     order.pop("addr_cands", None)
+    order.pop("addr_guess", None)
     return True

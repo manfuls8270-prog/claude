@@ -155,34 +155,47 @@ def key_word(base):
     return dong[-1] if dong else ""
 
 
-def fill_address(page, address):
+def fill_address(page, address, alts=()):
+    """주소를 넣습니다. 우체국 검색에서 안 나오면 카카오가 찾아 둔 다른 후보 주소(alts)로도 검색해 봅니다."""
     base, detail = split_address(address)
+    bases = [base]
+    for a in alts or ():
+        b, _ = split_address(a)
+        if b and b not in bases:
+            bases.append(b)
     before = addr_value(page)
-    fill_address_popup(page, base, detail)
+    base = fill_address_popup(page, bases, detail)
     after = addr_value(page)
     key = key_word(base)
     if not after or (after == before and before) or (key and key not in after.replace(" ", "")):
         raise RuntimeError(f"주소가 제대로 들어가지 않았어요: {base}")
 
 
-def fill_address_popup(page, base, detail):
+def fill_address_popup(page, bases, detail):
+    """bases: 검색해 볼 기본 주소들(정확한 것부터). 찾은 기본 주소를 돌려줍니다."""
+    if isinstance(bases, str):
+        bases = [bases]
     el(page, CUST_ADDR).click()
     el(page, ZIP_BTN).get_by_text("우편번호검색").click()
     q = el(page, ZIP_QUERY)
     q.wait_for(state="visible", timeout=WAIT)
-    found = False
-    for query in search_queries(base):
-        q.click()
-        q.fill(query)
-        q.press("Enter")
-        try:
-            el(page, ZIP_DETAIL).wait_for(state="visible", timeout=6000)
-            found = True
+    found = None
+    for base in bases:
+        for query in search_queries(base):
+            q.click()
+            q.fill(query)
+            q.press("Enter")
+            try:
+                el(page, ZIP_DETAIL).wait_for(state="visible", timeout=6000)
+                found = base
+                break
+            except Exception:
+                continue
+        if found:
             break
-        except Exception:
-            continue
     if not found:
-        raise RuntimeError(f"주소를 찾지 못했어요: {base}")
+        raise RuntimeError(f"주소를 찾지 못했어요: {bases[0]}")
+    base = found
     try:
         el(page, ZIP_RESULT).click(timeout=3000)
     except Exception:
@@ -201,13 +214,15 @@ def fill_address_popup(page, base, detail):
                 b.first.click()
                 break
         page.wait_for_timeout(800)
+    return base
 
 
 def fill_one(page, o):
     """주문 1건을 개별등록 화면에 입력합니다 (등록 버튼 전까지)."""
     open_form(page)
     type_into(page, CUST_NAME, o["name"])
-    fill_address(page, o["address"])
+    alts = [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
+    fill_address(page, o["address"], alts)
     type_into(page, CUST_PHONE, o["phone"])
     page.get_by_text("주문인 정보와 동일").first.click()
     page.wait_for_timeout(500)
