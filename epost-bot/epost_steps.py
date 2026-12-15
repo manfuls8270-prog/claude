@@ -91,6 +91,13 @@ def login(page, user_id, password):
     box.fill(password)
     box.press("Enter")
     try:
+        el(page, TOP_MENU).wait_for(state="visible", timeout=8000)
+        return
+    except Exception:
+        pass
+    # Enter 로 안 되면 '로그인' 버튼을 눌러 봄
+    try:
+        page.get_by_text("로그인", exact=True).first.click(timeout=3000)
         el(page, TOP_MENU).wait_for(state="visible", timeout=WAIT)
     except Exception:
         pass

@@ -71,7 +71,10 @@ class Epost:
                 notify("🔐 우체국에 자동으로 로그인할게요.")
                 epost_steps.login(pg, self.user_id, self.password)
             if not epost_steps.is_logged_in(pg):
-                notify("🔐 우체국 로그인이 필요해요. 컴퓨터의 크롬 창에서 로그인해 주세요. (5분 기다릴게요)")
+                if self.auto_login:
+                    notify("⚠️ 자동 로그인이 안 됐어요. 아이디/비밀번호가 맞는지 프로그램의 [우체국 로그인] 에서 확인해 주세요.")
+                notify("🔐 우체국 로그인이 필요해요. 컴퓨터의 크롬 창에서 로그인해 주세요. (5분 기다릴게요)"
+                       + ("" if self.auto_login else "\n다음부터 자동으로 하려면 프로그램의 [우체국 로그인] 버튼에서 아이디/비번을 넣어 주세요."))
                 epost_steps.wait_for_login(pg, timeout_sec=300)
             notify("✅ 로그인 확인했어요.")
         return epost_steps.register_all(pg, orders, sender, notify, confirm=self.confirm)

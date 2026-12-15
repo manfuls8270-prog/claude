@@ -1,6 +1,6 @@
 {
- "version": 24,
- "note": "주문 체크 칸 + 전체 선택 (체크한 주문만 등록·삭제)",
+ "version": 25,
+ "note": "우체국 자동 로그인 ([우체국 로그인] 버튼에서 아이디·비번 넣기)",
  "files": [
   "CLAUDE.md",
   "address_fix.py",

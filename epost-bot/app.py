@@ -76,7 +76,7 @@ def load_config():
             text += add
         except Exception:
             pass
-    c = configparser.ConfigParser(strict=False)
+    c = configparser.ConfigParser(strict=False, interpolation=None)  # 비번에 % 가 있어도 되게
     c.read_string(text)
     g = lambda s, k, d="": c.get(s, k, fallback=d).strip()
     return {
@@ -349,6 +349,39 @@ def _scaled_logo(root, path, height):
     return out
 
 
+def save_login(user_id, password, auto):
+    """config.ini 의 [epost] 칸에 아이디/비번/자동 로그인 줄만 바꿔 씁니다 (다른 줄은 그대로)."""
+    raw = CONFIG.read_bytes()
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = raw.decode("cp949", errors="replace")
+    lines = text.splitlines()
+    want = {"auto_login": "yes" if auto else "no", "user_id": user_id, "password": password}
+    sec, start, end = None, None, len(lines)
+    for i, ln in enumerate(lines):
+        m = re.match(r"\s*\[(.+?)\]", ln)
+        if m:
+            if sec == "epost" and end == len(lines):
+                end = i
+            sec = m.group(1).strip().lower()
+            if sec == "epost" and start is None:
+                start = i
+    if start is None:
+        lines += ["", "[epost]"]
+        start, end = len(lines) - 1, len(lines)
+    done = set()
+    for i in range(start + 1, end):
+        m = re.match(r"\s*([A-Za-z_]+)\s*[=:]", lines[i])
+        if m and m.group(1).lower() in want:
+            k = m.group(1).lower()
+            lines[i] = "" if k in done else f"{k} = {want[k]}"
+            done.add(k)
+    add = [f"{k} = {v}" for k, v in want.items() if k not in done]
+    lines[end:end] = add
+    CONFIG.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def make_logo(root, path, height):
     """로고 그림을 선명하게 줄이고, 가장자리와 이어진 바탕(회색/흰색)을 투명하게 만듭니다."""
     out = _scaled_logo(root, path, height)
@@ -499,6 +532,7 @@ class App:
         self.go_btn = ttk.Button(bot, text="우체국 등록 시작   →", style="Big.Accent.TButton", command=self.print_waiting)
         self.go_btn.pack(side="left")
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
+        ttk.Button(bot, text="우체국 로그인", style="Ghost.TButton", command=self.login_window).pack(side="right", padx=(0, 8))
         self.up_btn = ttk.Button(bot, text="업데이트", style="Ghost.TButton", command=self.do_update)
         self.up_btn.pack(side="right", padx=8)
         ttk.Button(bot, text="엑셀 저장", style="Ghost.TButton", command=self.export).pack(side="right")
@@ -670,6 +704,50 @@ class App:
             pass
         self.load_logo()
         self.say("농장 로고를 넣었어요. 바꾸려면 로고를 한 번 누르세요.")
+
+    def login_window(self):
+        """우체국 아이디/비번을 넣어 두면 로그인이 풀려도 자동으로 다시 로그인합니다."""
+        win = tk.Toplevel(self.root)
+        win.title("우체국 자동 로그인")
+        win.configure(bg=CARD, padx=28, pady=24)
+        win.resizable(False, False)
+        win.transient(self.root)
+        tk.Label(win, text="우체국 자동 로그인", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+        tk.Label(win, text="로그인이 풀리면 이 정보로 자동으로 다시 로그인해요.\n이 컴퓨터의 config.ini 에만 저장되고, 인터넷에 올라가지 않아요.",
+                 bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 9)).grid(row=1, column=0, columnspan=2, sticky="w", pady=(4, 16))
+        uid, pw = tk.StringVar(value=self.cfg.get("user_id", "")), tk.StringVar(value=self.cfg.get("password", ""))
+        auto = tk.BooleanVar(value=self.cfg.get("auto_login") or not self.cfg.get("user_id"))
+        for r, (lab, var, show) in enumerate((("아이디", uid, ""), ("비밀번호", pw, "•")), start=2):
+            tk.Label(win, text=lab, bg=CARD, fg=TEXT).grid(row=r, column=0, sticky="w", padx=(0, 12), pady=5)
+            e = tk.Entry(win, textvariable=var, show=show, width=28, relief="flat", bg=CARD2,
+                         highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT)
+            e.grid(row=r, column=1, sticky="we", pady=5, ipady=5)
+            if r == 2:
+                e.focus_set()
+        tk.Checkbutton(win, text="로그인이 풀리면 자동으로 로그인", variable=auto, bg=CARD, activebackground=CARD,
+                       fg=TEXT).grid(row=4, column=1, sticky="w", pady=(6, 14))
+
+        def ok(*_):
+            u, p = uid.get().strip(), pw.get()
+            if auto.get() and not (u and p):
+                messagebox.showinfo("우체국 로그인", "아이디와 비밀번호를 모두 넣어 주세요.", parent=win)
+                return
+            try:
+                save_login(u, p, auto.get())
+            except Exception as e:
+                messagebox.showerror("우체국 로그인", f"저장하지 못했어요: {e}", parent=win)
+                return
+            self.cfg.update(user_id=u, password=p, auto_login=bool(auto.get() and u and p))
+            ep = self.worker.ep  # 이미 열려 있는 크롬에도 바로 적용
+            if ep:
+                ep.user_id, ep.password, ep.auto_login = u, p, self.cfg["auto_login"]
+            self.say("우체국 자동 로그인을 " + ("켰어요." if self.cfg["auto_login"] else "껐어요."))
+            win.destroy()
+        bar = tk.Frame(win, bg=CARD)
+        bar.grid(row=5, column=0, columnspan=2, sticky="e")
+        ttk.Button(bar, text="취소", style="Small.TButton", command=win.destroy).pack(side="right")
+        ttk.Button(bar, text="저장", style="Ink.TButton", command=ok).pack(side="right", padx=(0, 8))
+        win.bind("<Return>", ok)
 
     def selected(self):
         """체크한 주문이 있으면 그것들, 없으면 표에서 고른(파랗게 칠한) 줄."""
