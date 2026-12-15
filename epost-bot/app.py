@@ -47,9 +47,10 @@ BG, BAR = "#f6f5f1", "#efede7"
 CARD, CARD2, ROW2, LINE = "#ffffff", "#f3f2ee", "#faf9f6", "#e4e1d9"
 TEXT, MUTE, DIM = "#1b1b1d", "#77746d", "#b3b0a8"
 INK, INK_HI, INK_DN = "#1c1c1e", "#333336", "#000000"
-ACCENT, ACCENT_TX = "#d8432a", "#ffffff"
-OK_DOT = "#2f9e5b"
-SEL_BG, SEL_FG = "#fbe6e1", "#1b1b1d"
+ACCENT, ACCENT_TX = "#157f41", "#ffffff"   # 농장 로고 초록
+ACCENT_HI, ACCENT_DN = "#1b9150", "#0f6633"
+OK_DOT = "#157f41"
+SEL_BG, SEL_FG = "#dcefe2", "#1b1b1d"
 # 줄 색 (배경, 글자, 설명칸 색 네모) — 서로 확실히 다르게
 BAD_BG, BAD_FG, BAD_SW = "#fbd9d6", "#a3150b", "#e03123"      # 빨강: 확인 필요
 FIX_BG, FIX_FG, FIX_SW = "#ffe3bf", "#8f4500", "#f59200"      # 주황: 주소 자동 수정
@@ -283,6 +284,38 @@ def save_excel(orders, tag="주문"):
     return path
 
 
+def make_logo(root, path, height):
+    """로고 그림을 높이에 맞게 줄이고, 가장자리와 이어진 바탕(회색/흰색)을 투명하게 만듭니다."""
+    img = tk.PhotoImage(master=root, file=str(path))
+    w, h = img.width(), img.height()
+    m = 3 if min(w, h) > 40 else 0  # 가장자리 테두리 선 잘라냄
+    n = max(1, -(-(h - 2 * m) // height))
+    out = tk.PhotoImage(master=root)
+    out.tk.call(out, "copy", img, "-from", m, m, w - m, h - m, "-subsample", n, n)
+    W, H = out.width(), out.height()
+
+    def px(x, y):
+        v = out.get(x, y)
+        return tuple(int(c) for c in (v.split() if isinstance(v, str) else v))[:3]
+    corners = [px(0, 0), px(W - 1, 0), px(0, H - 1), px(W - 1, H - 1)]
+    bg = tuple(sorted(c[i] for c in corners)[1] for i in range(3))
+
+    def is_bg(c):  # 바탕색과 비슷하고 색이 거의 없는(회색·흰색) 점
+        return sum(abs(c[i] - bg[i]) for i in range(3)) < 60 and max(c) - min(c) < 30
+    seen = set()
+    stack = [(x, y) for x in range(W) for y in (0, H - 1)] + [(x, y) for y in range(H) for x in (0, W - 1)]
+    while stack:
+        x, y = stack.pop()
+        if (x, y) in seen or not (0 <= x < W and 0 <= y < H):
+            continue
+        seen.add((x, y))
+        if not is_bg(px(x, y)):
+            continue
+        out.transparency_set(x, y, True)
+        stack += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    return out
+
+
 def open_path(p):
     try:
         if sys.platform == "win32":
@@ -313,6 +346,7 @@ class App:
         self.logo_lbl = tk.Label(head, bg=BG, cursor="hand2")
         self.logo_lbl.pack(side="left", padx=(0, 20))
         self.logo_lbl.bind("<Button-1>", lambda e: self.choose_logo())
+        self.logo_bar = tk.Frame(head, bg=LINE, width=1, height=44)
         self.load_logo()
         left = tk.Frame(head, bg=BG)
         left.pack(side="left")
@@ -442,7 +476,7 @@ class App:
                          padding=pad, bordercolor=border or bg, lightcolor=border or bg, darkcolor=border or bg, **base)
             st.map(name, background=[("pressed", dn), ("active", hi)],
                    bordercolor=[("active", border or hi)], foreground=[("disabled", DIM)])
-        btn("Big.Accent.TButton", ACCENT, ACCENT_TX, "#e2563d", "#b93520", 13, (30, 13))
+        btn("Big.Accent.TButton", ACCENT, ACCENT_TX, ACCENT_HI, ACCENT_DN, 13, (30, 13))
         btn("Ink.TButton", INK, "#ffffff", INK_HI, INK_DN, 11, (24, 10))
         btn("Ghost.TButton", CARD, TEXT, CARD2, LINE, 10, (18, 10), border=LINE)
         btn("Small.TButton", CARD2, TEXT, LINE, DIM, 10, (14, 6), bold=False)
@@ -521,26 +555,18 @@ class App:
             self.stats[k].config(text=str(v))
 
     def load_logo(self):
-        """logo.png 가 있으면 머리에 보여 주고, 없으면 '로고 넣기' 자리를 보여 줍니다."""
+        """logo.png 가 있으면 머리에 보여 주고(회색·흰 바탕은 자동으로 지움), 없으면 '로고 넣기' 자리를 보여 줍니다."""
         img = None
         if LOGO.exists():
             try:
-                try:  # Pillow 가 있으면 부드럽게 줄임
-                    from PIL import Image, ImageTk
-                    im = Image.open(LOGO)
-                    h = 64
-                    im = im.resize((max(1, int(im.width * h / im.height)), h), Image.LANCZOS)
-                    img = ImageTk.PhotoImage(im)
-                except ImportError:
-                    img = tk.PhotoImage(file=str(LOGO))
-                    n = max(1, -(-img.height() // 64))
-                    if n > 1:
-                        img = img.subsample(n, n)
+                img = make_logo(self.root, LOGO, 60)
             except Exception:
                 img = None
         if img:
             self._logo_img = img
-            self.logo_lbl.config(image=img, text="", bd=0, highlightthickness=0, padx=0, pady=0)
+            if hasattr(self, "logo_bar") and not self.logo_bar.winfo_ismapped():
+                self.logo_bar.pack(side="left", padx=(0, 22), after=self.logo_lbl)
+            self.logo_lbl.config(image=img, text="", bd=0, highlightthickness=0, padx=0, pady=0, width=0, height=0)
             try:
                 self.root.iconphoto(True, img)
             except Exception:

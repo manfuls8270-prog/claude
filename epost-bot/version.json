@@ -1,6 +1,6 @@
 {
- "version": 21,
- "note": "맨 위에 농장 로고 넣기 (로고 자리를 눌러 그림 고르기)",
+ "version": 22,
+ "note": "로고 바탕 자동 제거 + 농장 초록색으로 화면 통일",
  "files": [
   "CLAUDE.md",
   "address_fix.py",
