@@ -1,6 +1,6 @@
 {
- "version": 23,
- "note": "로고를 선명하게 (부드럽게 줄이기)",
+ "version": 24,
+ "note": "주문 체크 칸 + 전체 선택 (체크한 주문만 등록·삭제)",
  "files": [
   "CLAUDE.md",
   "address_fix.py",

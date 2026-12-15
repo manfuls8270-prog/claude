@@ -451,7 +451,7 @@ class App:
         th = tk.Frame(tcard, bg=CARD)
         th.pack(fill="x", padx=24, pady=(20, 12))
         tk.Label(th, text="주문 목록", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(side="left")
-        tk.Label(th, text="   두 번 눌러 고치기 · Delete 로 지우기", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="left", pady=(3, 0))
+        tk.Label(th, text="   ☐ 눌러 체크 · 두 번 눌러 고치기 · Delete 로 지우기", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="left", pady=(3, 0))
         for txt, cmd in (("완료 정리", self.clear_done), ("다시 대기로", self.reset_selected),
                          ("삭제", self.delete_selected), ("고치기", self.edit_selected)):
             ttk.Button(th, text=txt, style="Small.TButton", command=cmd).pack(side="right", padx=(6, 0))
@@ -471,7 +471,10 @@ class App:
             tk.Label(lg, text=txt, bg=CARD, fg=fg, font=(FONT[0], 9, "bold")).pack(side="left", padx=(0, 16))
         tf = tk.Frame(tcard, bg=CARD)
         tf.pack(fill="both", expand=True, padx=24, pady=(0, 22))
-        self.tree = ttk.Treeview(tf, columns=[k for k, _, _ in FIELDS], show="headings", selectmode="extended")
+        self.checked = set()  # 체크한 주문 id
+        self.tree = ttk.Treeview(tf, columns=["chk"] + [k for k, _, _ in FIELDS], show="headings", selectmode="extended")
+        self.tree.heading("chk", text="☐ 전체", anchor="center", command=self.toggle_all)
+        self.tree.column("chk", width=54, stretch=False, anchor="center")
         for k, t, w in FIELDS:
             self.tree.heading(k, text=t, anchor="w")
             self.tree.column(k, width=w, stretch=(k == "address"), anchor="w")
@@ -487,10 +490,14 @@ class App:
         self.tree.tag_configure("even", background=ROW2)
         self.tree.bind("<Double-1>", lambda e: self.edit_selected())
         self.tree.bind("<Delete>", lambda e: self.delete_selected())
+        self.tree.bind("<Button-1>", self.on_click, add="+")
+        self.tree.bind("<Control-a>", lambda e: (self.toggle_all(True), "break")[1])
+        self.tree.bind("<space>", lambda e: (self.toggle_rows(self.tree.selection()), "break")[1])
 
         # ── 아래 실행 줄 ──
         bot = tk.Frame(root, bg=BG)
-        ttk.Button(bot, text="우체국 등록 시작   →", style="Big.Accent.TButton", command=self.print_waiting).pack(side="left")
+        self.go_btn = ttk.Button(bot, text="우체국 등록 시작   →", style="Big.Accent.TButton", command=self.print_waiting)
+        self.go_btn.pack(side="left")
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         self.up_btn = ttk.Button(bot, text="업데이트", style="Ghost.TButton", command=self.do_update)
         self.up_btn.pack(side="right", padx=8)
@@ -607,11 +614,13 @@ class App:
                 vals["memo"] = ((vals["memo"] + " · ") if vals["memo"] else "") + "원래: " + o["addr_orig"]
             else:
                 tag = "even" if i % 2 else "odd"
-            self.tree.insert("", "end", iid=o["id"], values=[vals[k] for k, _, _ in FIELDS], tags=(tag,))
+            chk = "☑" if o["id"] in self.checked else "☐"
+            self.tree.insert("", "end", iid=o["id"], values=[chk] + [vals[k] for k, _, _ in FIELDS], tags=(tag,))
         w = sum(o["status"] == "대기" for o in self.orders)
         d = sum(o["status"] == "완료" for o in self.orders)
         for k, v in (("wait", w), ("done", d), ("all", len(self.orders))):
             self.stats[k].config(text=str(v))
+        self.update_check_ui()
 
     def load_logo(self):
         """logo.png 가 있으면 머리에 보여 주고(회색·흰 바탕은 자동으로 지움), 없으면 '로고 넣기' 자리를 보여 줍니다."""
@@ -663,8 +672,38 @@ class App:
         self.say("농장 로고를 넣었어요. 바꾸려면 로고를 한 번 누르세요.")
 
     def selected(self):
-        ids = set(self.tree.selection())
+        """체크한 주문이 있으면 그것들, 없으면 표에서 고른(파랗게 칠한) 줄."""
+        ids = self.checked or set(self.tree.selection())
         return [o for o in self.orders if o["id"] in ids]
+
+    def on_click(self, e):
+        """체크 칸(맨 왼쪽)을 누르면 체크를 켜고 끕니다."""
+        if self.tree.identify_region(e.x, e.y) == "cell" and self.tree.identify_column(e.x) == "#1":
+            row = self.tree.identify_row(e.y)
+            if row:
+                self.toggle_rows([row])
+                return "break"
+
+    def toggle_rows(self, rows):
+        for r in rows:
+            self.checked.symmetric_difference_update({r})
+        self.refresh()
+
+    def toggle_all(self, on=None):
+        ids = {o["id"] for o in self.orders}
+        if on is None:
+            on = not (ids and ids <= self.checked)
+        self.checked = set(ids) if on else set()
+        self.refresh()
+
+    def update_check_ui(self):
+        ids = {o["id"] for o in self.orders}
+        self.checked &= ids
+        all_on = bool(ids) and ids <= self.checked
+        self.tree.heading("chk", text=("☑ 전체" if all_on else "☐ 전체"))
+        n = sum(1 for o in self.orders if o["id"] in self.checked and o["status"] == "대기")
+        if hasattr(self, "go_btn"):
+            self.go_btn.config(text=f"체크한 {n}건 우체국 등록   →" if self.checked else "우체국 등록 시작   →")
 
     def delete_selected(self):
         sel = self.selected()
@@ -787,6 +826,8 @@ class App:
     # 출력
     def print_waiting(self, chat_id=None):
         waiting = [o for o in self.orders if o["status"] == "대기"]
+        if self.checked and not chat_id:  # 화면에서 체크한 주문이 있으면 그것만
+            waiting = [o for o in waiting if o["id"] in self.checked]
         if not waiting:
             self.say("출력할 대기 주문이 없어요.")
             if chat_id and self.tg:
@@ -803,6 +844,7 @@ class App:
                 return
         for o in waiting:
             o["status"] = "처리중"
+            self.checked.discard(o["id"])
         self.save_orders()
         self.refresh()
         self.say(f"우체국에 {len(waiting)}건 보내는 중…")
