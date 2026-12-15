@@ -108,6 +108,8 @@ def load_config():
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
         "naver": (g("address", "naver_client_id"), g("address", "naver_client_secret")),
+        "obsidian": g("obsidian", "vault_folder"),
+        "obsidian_folder": g("obsidian", "note_folder", "송장") or "송장",
         "kakao": g("address", "kakao_rest_key") or next(
             (c.get(sec, "kakao_rest_key").strip() for sec in c.sections()
              if c.get(sec, "kakao_rest_key", fallback="").strip()), ""),  # 다른 칸에 넣어도 찾음
@@ -366,26 +368,26 @@ def _scaled_logo(root, path, height):
     return out
 
 
-def save_login(user_id, password, auto):
-    """config.ini 의 [epost] 칸에 아이디/비번/자동 로그인 줄만 바꿔 씁니다 (다른 줄은 그대로)."""
+def set_config(section, values):
+    """config.ini 의 [section] 칸에서 주어진 줄만 바꿔 씁니다 (다른 줄은 그대로, 없으면 추가)."""
     raw = CONFIG.read_bytes()
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp949", errors="replace")
     lines = text.splitlines()
-    want = {"auto_login": "yes" if auto else "no", "user_id": user_id, "password": password}
+    want = {k.lower(): v for k, v in values.items()}
     sec, start, end = None, None, len(lines)
     for i, ln in enumerate(lines):
         m = re.match(r"\s*\[(.+?)\]", ln)
         if m:
-            if sec == "epost" and end == len(lines):
+            if sec == section and end == len(lines):
                 end = i
             sec = m.group(1).strip().lower()
-            if sec == "epost" and start is None:
+            if sec == section and start is None:
                 start = i
     if start is None:
-        lines += ["", "[epost]"]
+        lines += ["", f"[{section}]"]
         start, end = len(lines) - 1, len(lines)
     done = set()
     for i in range(start + 1, end):
@@ -394,10 +396,13 @@ def save_login(user_id, password, auto):
             k = m.group(1).lower()
             lines[i] = "" if k in done else f"{k} = {want[k]}"
             done.add(k)
-    add = [f"{k} = {v}" for k, v in want.items() if k not in done]
-    lines[end:end] = add
+    lines[end:end] = [f"{k} = {v}" for k, v in want.items() if k not in done]
     CONFIG.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
+
+def save_login(user_id, password, auto):
+    """config.ini 의 [epost] 칸에 아이디/비번/자동 로그인 줄만 바꿔 씁니다."""
+    set_config("epost", {"auto_login": "yes" if auto else "no", "user_id": user_id, "password": password})
 
 def make_logo(root, path, height):
     """로고 그림을 선명하게 줄이고, 가장자리와 이어진 바탕(회색/흰색)을 투명하게 만듭니다."""
@@ -557,6 +562,7 @@ class App:
         self.go_btn.pack(side="left")
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         ttk.Button(bot, text="우체국 로그인", style="Ghost.TButton", command=self.login_window).pack(side="right", padx=(0, 8))
+        ttk.Button(bot, text="옵시디언", style="Ghost.TButton", command=self.obsidian_window).pack(side="right", padx=(0, 8))
         self.up_btn = ttk.Button(bot, text="업데이트", style="Ghost.TButton", command=self.do_update)
         self.up_btn.pack(side="right", padx=8)
         ttk.Button(bot, text="엑셀 저장", style="Ghost.TButton", command=self.export).pack(side="right")
@@ -625,6 +631,85 @@ class App:
             ORDERS_FILE.write_text(json.dumps(self.orders, ensure_ascii=False, indent=1), encoding="utf-8")
         except Exception:
             pass
+        self.sync_obsidian()
+
+    def sync_obsidian(self):
+        """옵시디언 보관함이 설정돼 있으면 오늘 송장 기록 노트를 갱신합니다."""
+        vault = self.cfg.get("obsidian")
+        if not vault:
+            return
+        try:
+            import obsidian_log
+            obsidian_log.sync(self.orders, vault, self.cfg.get("obsidian_folder") or "송장")
+            self._obs_err = ""
+        except Exception as e:
+            if getattr(self, "_obs_err", "") != str(e):
+                self._obs_err = str(e)
+                try:
+                    self.say(f"옵시디언 기록을 못 썼어요: {e}")
+                except Exception:
+                    pass
+
+    def obsidian_window(self):
+        """옵시디언 보관함 폴더를 고르고, 오늘 기록 노트를 열 수 있는 창."""
+        from tkinter import filedialog
+        import obsidian_log
+        win = tk.Toplevel(self.root)
+        win.title("옵시디언 기록")
+        win.configure(bg=CARD, padx=28, pady=24)
+        win.resizable(False, False)
+        win.transient(self.root)
+        tk.Label(win, text="옵시디언에 송장 기록 남기기", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).grid(row=0, column=0, columnspan=3, sticky="w")
+        tk.Label(win, text="주문이 들어오거나 우체국 등록이 끝날 때마다, 보관함의 '송장' 폴더에\n날짜별 노트(예: 2026-12-15.md)를 자동으로 써요.",
+                 bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 9)).grid(row=1, column=0, columnspan=3, sticky="w", pady=(4, 16))
+        vault = tk.StringVar(value=self.cfg.get("obsidian", ""))
+        folder = tk.StringVar(value=self.cfg.get("obsidian_folder") or "송장")
+        tk.Label(win, text="보관함 폴더", bg=CARD, fg=TEXT).grid(row=2, column=0, sticky="w", padx=(0, 12), pady=5)
+        tk.Entry(win, textvariable=vault, width=42, relief="flat", bg=CARD2, highlightthickness=1,
+                 highlightbackground=LINE, highlightcolor=ACCENT).grid(row=2, column=1, sticky="we", pady=5, ipady=5)
+        ttk.Button(win, text="폴더 고르기", style="Small.TButton",
+                   command=lambda: vault.set(filedialog.askdirectory(parent=win, title="옵시디언 보관함(Vault) 폴더 고르기") or vault.get())
+                   ).grid(row=2, column=2, padx=(8, 0))
+        tk.Label(win, text="노트 폴더 이름", bg=CARD, fg=TEXT).grid(row=3, column=0, sticky="w", padx=(0, 12), pady=5)
+        tk.Entry(win, textvariable=folder, width=20, relief="flat", bg=CARD2, highlightthickness=1,
+                 highlightbackground=LINE, highlightcolor=ACCENT).grid(row=3, column=1, sticky="w", pady=5, ipady=5)
+
+        def ok(*_):
+            v, f = vault.get().strip(), (folder.get().strip() or "송장")
+            if v and not Path(v).is_dir():
+                messagebox.showinfo("옵시디언", "그 폴더를 찾을 수 없어요. [폴더 고르기] 로 골라 주세요.", parent=win)
+                return
+            try:
+                set_config("obsidian", {"vault_folder": v, "note_folder": f})
+            except Exception as e:
+                messagebox.showerror("옵시디언", f"저장하지 못했어요: {e}", parent=win)
+                return
+            self.cfg.update(obsidian=v, obsidian_folder=f)
+            if v:
+                try:
+                    import obsidian_log as ol
+                    ol.DATA.unlink(missing_ok=True)  # 처음부터 다시 써서 표의 주문을 모두 노트에 반영
+                except Exception:
+                    pass
+                self.sync_obsidian()
+                self.say(f"옵시디언 기록을 켰어요: {Path(v).name}\\{f}")
+            else:
+                self.say("옵시디언 기록을 껐어요.")
+            win.destroy()
+
+        def open_today():
+            if not vault.get().strip():
+                return
+            p = obsidian_log.today_note(vault.get().strip(), folder.get().strip() or "송장")
+            if p.exists():
+                open_path(p)
+            else:
+                messagebox.showinfo("옵시디언", "오늘 기록 노트가 아직 없어요. 주문이 들어오면 생겨요.", parent=win)
+        bar = tk.Frame(win, bg=CARD)
+        bar.grid(row=4, column=0, columnspan=3, sticky="e", pady=(16, 0))
+        ttk.Button(bar, text="취소", style="Small.TButton", command=win.destroy).pack(side="right")
+        ttk.Button(bar, text="저장", style="Ink.TButton", command=ok).pack(side="right", padx=(0, 8))
+        ttk.Button(bar, text="오늘 노트 열기", style="Small.TButton", command=open_today).pack(side="right", padx=(0, 8))
 
     # 주문 추가
     def add_orders(self, orders, source):

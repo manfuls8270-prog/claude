@@ -1,6 +1,6 @@
 {
- "version": 33,
- "note": "새 녹화 반영: 실중량 칸, 상품명에 코드(k10), 등록 버튼, 상세주소, 라벨인쇄",
+ "version": 34,
+ "note": "옵시디언에 날짜별 송장 기록 노트 자동 작성 ([옵시디언] 버튼)",
  "files": [
   "CLAUDE.md",
   "address_fix.py",
@@ -9,6 +9,7 @@
   "config.example.ini",
   "epost.py",
   "epost_steps.py",
+  "obsidian_log.py",
   "order_parser.py",
   "record.py",
   "requirements.txt",
