@@ -12,7 +12,7 @@ REGION = re.compile(
     r"경북|경남|경상|제주)\S*"
 )
 # 도/광역시 없이 '화성시 향남읍 …', '포항시 북구 …' 처럼 시·군부터 쓴 주소
-CITY = re.compile(r"(?:(?<=\s)|^)[가-힣]{1,4}(?:시|군)\s+[가-힣0-9.]+(?:구|읍|면|동|가|로|길)(?=\s|$)")
+CITY = re.compile(r"(?:(?<=\s)|^)[가-힣]{1,4}(?:시|군)\s+[가-힣0-9.]+(?:구|읍|면|동|가|로|길)(?:\d[\d-]*)?(?=\s|$)")
 LABELS = {
     "name": ["받는분", "받는사람", "받는 분", "받는 사람", "수취인", "이름", "성함", "고객"],
     "phone": ["전화번호", "전화", "연락처", "휴대폰", "핸드폰", "번호"],
@@ -105,8 +105,11 @@ def parse_one(text, products=()):
     if not order["item"]:
         for p in sorted(products, key=len, reverse=True):
             if p and p in rest:
-                order["item"] = p
-                rest = rest.replace(p, " ", 1)
+                # '로얄토마토' 처럼 더 긴 낱말 안에 들어 있으면 그 낱말 전체를 상품명으로
+                m = re.search(r"[가-힣A-Za-z]*" + re.escape(p) + r"[가-힣A-Za-z]*", rest)
+                word = m.group(0) if m else p
+                order["item"] = word
+                rest = rest.replace(word, " ", 1)
                 break
 
     # 주소
