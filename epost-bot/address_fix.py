@@ -194,7 +194,10 @@ def _candidates(key, base, max_calls=26):
             ask("keyword", " ".join(area + [tail]).strip(), size=15)
     # 카카오로 못 찾으면 네이버 지역 검색으로도 찾아 봄 (설정에 네이버 키가 있을 때)
     if not good() and NAVER[0]:
-        for q in [base, " ".join(area + [road_w]).strip()] + [" ".join(area + [v, num]).strip() for v in road_variants(road_w)]:
+        qs = [base]
+        for v in [road_w] + road_variants(road_w):  # '31만세로1127' 처럼 짧게 붙여 써도 네이버는 잘 찾음
+            qs += [f"{v}{num}" if num else v, " ".join(area + [v, num]).strip()]
+        for q in list(dict.fromkeys(q for q in qs if q)):
             if calls[0] >= max_calls + 4:
                 break
             calls[0] += 1
@@ -305,7 +308,15 @@ def check(order, key):
         order["jibun"] = jibun  # 우체국 검색이 도로명으로 안 될 때 지번으로도 찾기
     new_addr = (road + (" " + detail if detail else "")).strip()
     nb = _norm(base).replace(" ", "")
-    changed = not any(c and (_norm(c).replace(" ", "") == nb or _norm(c).replace(" ", "").endswith(nb)) for c in (road, jibun))
+    def same_addr(c):  # 도/구 이름이 더 붙었을 뿐 낱말이 모두 같으면 같은 주소로 봄
+        if not c:
+            return False
+        cn = _norm(c).replace(" ", "")
+        if cn == nb or cn.endswith(nb):
+            return True
+        cw = set(re.sub(r"\(.*?\)", "", c).split())
+        return all(w in cw or _norm(w) in cn for w in base.split()) and _num(c) == num
+    changed = not any(same_addr(c) for c in (road, jibun))
     order["addr_ok"] = True
     if zipc:
         order["zip"] = zipc
