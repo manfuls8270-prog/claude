@@ -26,6 +26,21 @@ def _get(kind, key, **params):
         return json.loads(r.read().decode("utf-8")).get("documents", [])
 
 
+NAVER = ("", "")  # (Client ID, Client Secret) — 프로그램이 config.ini [address] 에서 넣어 줌
+
+
+def _naver(q, display=5):
+    """네이버 지역 검색 (카카오로 못 찾을 때 보조). 결과: [(도로명주소, 지번주소, '')]"""
+    cid, sec = NAVER
+    if not (cid and sec):
+        return []
+    url = "https://openapi.naver.com/v1/search/local.json?" + urllib.parse.urlencode({"query": q, "display": display})
+    req = urllib.request.Request(url, headers={"X-Naver-Client-Id": cid, "X-Naver-Client-Secret": sec})
+    with urllib.request.urlopen(req, timeout=8) as r:
+        items = json.loads(r.read().decode("utf-8")).get("items", [])
+    return [(i.get("roadAddress", ""), i.get("address", ""), "") for i in items if i.get("roadAddress")]
+
+
 def _norm(s):
     s = re.sub(r"\(.*?\)", "", s or "")
     for short, full in SIDO.items():
@@ -177,6 +192,26 @@ def _candidates(key, base, max_calls=26):
         tail = re.sub(r"^[\d.·]+", "", road_w)
         if tail and len(tail) >= 2:
             ask("keyword", " ".join(area + [tail]).strip(), size=15)
+    # 카카오로 못 찾으면 네이버 지역 검색으로도 찾아 봄 (설정에 네이버 키가 있을 때)
+    if not good() and NAVER[0]:
+        for q in [base, " ".join(area + [road_w]).strip()] + [" ".join(area + [v, num]).strip() for v in road_variants(road_w)]:
+            if calls[0] >= max_calls + 4:
+                break
+            calls[0] += 1
+            try:
+                got = _naver(q)
+            except Exception as e:
+                got = []
+                _log(f"  ! naver '{q}' 실패: {e}")
+            _log(f"  naver   '{q}' → {len(got)}건")
+            for r, j, z in got:
+                if num and _num(r) != num:  # 네이버로 찾은 도로 이름 + 원래 건물번호로 카카오에서 정확히 다시
+                    st = _street(r)
+                    if st:
+                        ask("address", f"{st} {num}", size=5)
+                out.append((r, j, z))
+            if good():
+                break
     if not out:  # 뒤에서부터 한 낱말씩 줄여 가며 다시
         for n in range(len(words) - 1, 1, -1):
             ask("address", " ".join(words[:n]), analyze_type="similar", size=10)

@@ -67,6 +67,18 @@ def load_config():
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = raw.decode("cp949", errors="replace")  # 메모장이 ANSI 로 저장한 경우
+    if "[address]" in text and "naver_client_id" not in text:  # 네이버 칸 덧붙임
+        add = ("\n; (선택) 카카오로 못 찾을 때 네이버 지역 검색으로도 찾기. 사용설명서의 '네이버 키 받기' 참고.\n"
+               "naver_client_id =\nnaver_client_secret =\n")
+        try:
+            lines = text.splitlines()
+            i = next(k for k, ln in enumerate(lines) if ln.strip().lower() == "[address]")
+            j = next((k for k in range(i + 1, len(lines)) if lines[k].strip().startswith("[")), len(lines))
+            lines[j:j] = add.strip("\n").split("\n") + [""]
+            text = "\n".join(lines) + "\n"
+            CONFIG.write_text(text, encoding="utf-8")
+        except Exception:
+            pass
     if "[address]" not in text:  # 새 기능 설정 칸을 기존 config.ini 에 덧붙임
         add = ("\n[address]\n; 주소 오타 확인·우편번호 찾기 (카카오 지도, 무료). 사용설명서의 '카카오 키 받기' 참고.\n"
                "kakao_rest_key =\n")
@@ -95,6 +107,7 @@ def load_config():
         "user_id": g("epost", "user_id"),
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
+        "naver": (g("address", "naver_client_id"), g("address", "naver_client_secret")),
         "kakao": g("address", "kakao_rest_key") or next(
             (c.get(sec, "kakao_rest_key").strip() for sec in c.sections()
              if c.get(sec, "kakao_rest_key", fallback="").strip()), ""),  # 다른 칸에 넣어도 찾음
@@ -423,6 +436,7 @@ class App:
     def __init__(self, root):
         self.root = root
         self.cfg = load_config()
+        af.NAVER = self.cfg.get("naver") or ("", "")
         self.ui_q = queue.Queue()
         self.orders = self.load_orders()
         root.title("송장 자동 출력")
