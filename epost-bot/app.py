@@ -29,6 +29,7 @@ import order_parser as op
 
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "config.ini"
+LOGO = HERE / "logo.png"  # 농장 로고 (이 컴퓨터에만 둠, 인터넷에 안 올림)
 ORDERS_FILE = HERE / "orders.json"
 SAVE_DIR = HERE / "저장된주문"
 FONT = ("맑은 고딕", 11) if sys.platform == "win32" else ("TkDefaultFont", 11)
@@ -309,6 +310,10 @@ class App:
         # ── 머리 ──
         head = tk.Frame(root, bg=BG)
         head.pack(fill="x", padx=36, pady=(28, 20))
+        self.logo_lbl = tk.Label(head, bg=BG, cursor="hand2")
+        self.logo_lbl.pack(side="left", padx=(0, 20))
+        self.logo_lbl.bind("<Button-1>", lambda e: self.choose_logo())
+        self.load_logo()
         left = tk.Frame(head, bg=BG)
         left.pack(side="left")
         tk.Label(left, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 22, "bold")).pack(anchor="w")
@@ -514,6 +519,59 @@ class App:
         d = sum(o["status"] == "완료" for o in self.orders)
         for k, v in (("wait", w), ("done", d), ("all", len(self.orders))):
             self.stats[k].config(text=str(v))
+
+    def load_logo(self):
+        """logo.png 가 있으면 머리에 보여 주고, 없으면 '로고 넣기' 자리를 보여 줍니다."""
+        img = None
+        if LOGO.exists():
+            try:
+                try:  # Pillow 가 있으면 부드럽게 줄임
+                    from PIL import Image, ImageTk
+                    im = Image.open(LOGO)
+                    h = 64
+                    im = im.resize((max(1, int(im.width * h / im.height)), h), Image.LANCZOS)
+                    img = ImageTk.PhotoImage(im)
+                except ImportError:
+                    img = tk.PhotoImage(file=str(LOGO))
+                    n = max(1, -(-img.height() // 64))
+                    if n > 1:
+                        img = img.subsample(n, n)
+            except Exception:
+                img = None
+        if img:
+            self._logo_img = img
+            self.logo_lbl.config(image=img, text="", bd=0, highlightthickness=0, padx=0, pady=0)
+            try:
+                self.root.iconphoto(True, img)
+            except Exception:
+                pass
+        else:
+            self.logo_lbl.config(image="", text="＋\n로고 넣기", fg=DIM, font=(FONT[0], 9), width=9, height=3,
+                                 highlightbackground=LINE, highlightthickness=1)
+
+    def choose_logo(self):
+        """로고 그림 파일을 골라 프로그램 폴더에 logo.png 로 저장합니다."""
+        from tkinter import filedialog
+        f = filedialog.askopenfilename(title="농장 로고 그림 고르기",
+                                       filetypes=[("그림 파일", "*.png *.gif *.jpg *.jpeg"), ("모든 파일", "*.*")])
+        if not f:
+            return
+        try:
+            if f.lower().endswith((".jpg", ".jpeg")):
+                try:
+                    from PIL import Image
+                except ImportError:
+                    messagebox.showinfo("로고", "JPG 그림은 PNG로 저장해서 골라 주세요.\n(그림판에서 열고 '다른 이름으로 저장 → PNG')")
+                    return
+                Image.open(f).save(LOGO)
+            else:
+                tk.PhotoImage(file=f)  # 열리는 그림인지 확인
+                shutil.copyfile(f, LOGO)
+        except Exception as e:
+            messagebox.showerror("로고", f"이 그림은 열 수 없어요: {e}")
+            return
+        self.load_logo()
+        self.say("농장 로고를 넣었어요. 바꾸려면 로고를 한 번 누르세요.")
 
     def selected(self):
         ids = set(self.tree.selection())

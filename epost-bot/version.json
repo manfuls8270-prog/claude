@@ -1,6 +1,6 @@
 {
- "version": 20,
- "note": "색깔을 확실히 구분 (빨강·주황·파랑·회색·흰색)",
+ "version": 21,
+ "note": "맨 위에 농장 로고 넣기 (로고 자리를 눌러 그림 고르기)",
  "files": [
   "CLAUDE.md",
   "address_fix.py",
