@@ -49,8 +49,11 @@ INK, INK_HI, INK_DN = "#1c1c1e", "#333336", "#000000"
 ACCENT, ACCENT_TX = "#d8432a", "#ffffff"
 OK_DOT = "#2f9e5b"
 SEL_BG, SEL_FG = "#fbe6e1", "#1b1b1d"
-BAD_BG, BAD_FG, BUSY_BG, BUSY_FG = "#fdf0ee", "#b3261e", "#fbf5e4", "#8a6400"
-FIX_BG, FIX_FG = "#fff1e0", "#b45309"
+# 줄 색 (배경, 글자, 설명칸 색 네모) — 서로 확실히 다르게
+BAD_BG, BAD_FG, BAD_SW = "#fbd9d6", "#a3150b", "#e03123"      # 빨강: 확인 필요
+FIX_BG, FIX_FG, FIX_SW = "#ffe3bf", "#8f4500", "#f59200"      # 주황: 주소 자동 수정
+BUSY_BG, BUSY_FG, BUSY_SW = "#dbe8fb", "#16489a", "#2f6fd6"   # 파랑: 우체국 입력 중
+DONE_BG, DONE_FG, DONE_SW = "#ecebe7", "#9a978f", "#a8a59d"   # 회색: 완료
 
 
 # ───────────────────────── 설정 ─────────────────────────
@@ -358,15 +361,16 @@ class App:
         lg = tk.Frame(tcard, bg=CARD)
         lg.pack(fill="x", padx=24, pady=(0, 10))
         tk.Label(lg, text="색깔 설명", bg=CARD, fg=MUTE, font=(FONT[0], 9, "bold")).pack(side="left", padx=(0, 10))
-        for bg, fg, txt in ((BAD_BG, BAD_FG, "확인 필요 · 주소를 못 찾음/빠진 항목 (등록 안 됨)"),
-                            (FIX_BG, FIX_FG, "주소 자동 수정(오타·추측) · 맞는지 꼭 확인"),
-                            (BUSY_BG, BUSY_FG, "우체국 입력 중"),
-                            (CARD, DIM, "완료"),
-                            (CARD, TEXT, "출력 대기")):
-            sw = tk.Frame(lg, bg=bg, width=14, height=14, highlightbackground=fg if bg != CARD else LINE, highlightthickness=2)
-            sw.pack(side="left", padx=(0, 5))
+        for sw_c, fg, txt in ((BAD_SW, BAD_FG, "빨강  확인 필요 (주소 못 찾음·빠진 항목, 등록 안 됨)"),
+                              (FIX_SW, FIX_FG, "주황  주소 자동 수정 (맞는지 꼭 확인)"),
+                              (BUSY_SW, BUSY_FG, "파랑  우체국 입력 중"),
+                              (DONE_SW, DONE_FG, "회색  완료"),
+                              (CARD, TEXT, "흰색  출력 대기")):
+            sw = tk.Frame(lg, bg=sw_c, width=16, height=16, highlightbackground=sw_c if sw_c != CARD else "#8a877f",
+                          highlightthickness=1)
+            sw.pack(side="left", padx=(0, 6))
             sw.pack_propagate(False)
-            tk.Label(lg, text=txt, bg=CARD, fg=fg if fg != DIM else MUTE, font=(FONT[0], 9)).pack(side="left", padx=(0, 14))
+            tk.Label(lg, text=txt, bg=CARD, fg=fg, font=(FONT[0], 9, "bold")).pack(side="left", padx=(0, 16))
         tf = tk.Frame(tcard, bg=CARD)
         tf.pack(fill="both", expand=True, padx=24, pady=(0, 22))
         self.tree = ttk.Treeview(tf, columns=[k for k, _, _ in FIELDS], show="headings", selectmode="extended")
@@ -378,7 +382,7 @@ class App:
         self.tree.pack(side="left", fill="both", expand=True)
         sb.pack(side="right", fill="y")
         self.tree.tag_configure("bad", background=BAD_BG, foreground=BAD_FG)
-        self.tree.tag_configure("done", foreground=DIM)
+        self.tree.tag_configure("done", background=DONE_BG, foreground=DONE_FG)
         self.tree.tag_configure("fixed", background=FIX_BG, foreground=FIX_FG)
         self.tree.tag_configure("busy", background=BUSY_BG, foreground=BUSY_FG)
         self.tree.tag_configure("odd", background=CARD)

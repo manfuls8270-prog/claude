@@ -15,7 +15,7 @@
 - `check.py` / `점검하기.bat`: 설치·설정·텔레그램 연결 점검.
 - `설치하기.bat`, `실행하기.bat`(pyw app.py), `녹화하기.bat`(playwright codegen).
 
-- 표 색깔: 빨강=확인필요(missing), 주황=주소 자동수정(addr_orig 있고 addr_confirmed 없음, 편집창 저장 시 해제), 노랑=처리중, 회색=완료. 표 위에 색깔 설명 줄.
+- 표 색깔: 빨강=확인필요(missing), 주황=주소 자동수정(addr_orig 있고 addr_confirmed 없음, 편집창 저장 시 해제), 파랑=처리중, 회색=완료. 표 위에 색깔 설명 줄.
 
 ## 현재 상태 (완료)
 - 파이썬 3.14, 부품 설치 완료. 텔레그램 봇 @songjang_print_auto_bot 연결 완료.
