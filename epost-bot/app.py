@@ -564,18 +564,19 @@ class App:
 
         # ── 아래 실행 줄 ──
         bot = tk.Frame(root, bg=BG)
+        opts = tk.Frame(root, bg=BG)  # 자동 누르기 체크 칸 줄 (버튼 줄 위)
         self.go_btn = ttk.Button(bot, text="우체국 등록 시작   →", style="Big.Accent.TButton", command=self.print_waiting)
         self.go_btn.pack(side="left")
         # [등록]·[라벨인쇄] 를 프로그램이 직접 누를지 (config.ini [epost] confirm_before_register)
         self.auto_var = tk.BooleanVar(value=not self.cfg["confirm"])
-        tk.Checkbutton(bot, text="[등록]·[라벨인쇄] 자동으로 누르기", variable=self.auto_var, command=self.set_auto,
+        tk.Checkbutton(opts, text="[등록]·[라벨인쇄] 자동으로 누르기", variable=self.auto_var, command=self.set_auto,
                        bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
-                       bd=0, highlightthickness=0).pack(side="left", padx=(14, 0))
+                       bd=0, highlightthickness=0).pack(side="left")
         # 운송장출력 창의 [인쇄] 까지 누를지 (config.ini [epost] auto_print)
         self.print_var = tk.BooleanVar(value=self.cfg["sender"].get("auto_print", False))
-        tk.Checkbutton(bot, text="운송장 [인쇄] 도 자동으로", variable=self.print_var, command=self.set_auto_print,
+        tk.Checkbutton(opts, text="운송장 [인쇄] 도 자동으로", variable=self.print_var, command=self.set_auto_print,
                        bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
-                       bd=0, highlightthickness=0).pack(side="left", padx=(10, 0))
+                       bd=0, highlightthickness=0).pack(side="left", padx=(24, 0))
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         ttk.Button(bot, text="우체국 로그인", style="Ghost.TButton", command=self.login_window).pack(side="right", padx=(0, 8))
         ttk.Button(bot, text="옵시디언", style="Ghost.TButton", command=self.obsidian_window).pack(side="right", padx=(0, 8))
@@ -586,6 +587,7 @@ class App:
         # 창이 작아져도 아래 버튼 줄이 항상 보이도록, 표보다 먼저 자리를 잡아 둡니다
         self.status.pack(fill="x", side="bottom", before=tcard)
         bot.pack(fill="x", side="bottom", padx=36, pady=(0, 18), before=tcard)
+        opts.pack(fill="x", side="bottom", padx=36, pady=(0, 8), before=tcard)
 
         self.worker = Worker(self.cfg, self.ui_q)
         self.worker.start()
