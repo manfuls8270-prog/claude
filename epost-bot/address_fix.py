@@ -109,6 +109,26 @@ def road_variants(w):
     return [v for v in dict.fromkeys(out) if v and v != w and len(v) >= 2]
 
 
+def _road_of(a):
+    """주소에서 도로(또는 동·리) 이름만: '울산 울주군 언양읍 장터1길 17-12' → '장터1길'"""
+    w = _street(a).split()
+    return w[-1] if w else ""
+
+
+def _area_of(a):
+    w = _street(a).split()
+    return " ".join(w[:-1])
+
+
+def addr_sim(a, b):
+    """두 주소의 비슷한 정도: 도로 이름끼리(0.65) + 동네 이름끼리(0.35) 따로 견줌.
+    (동네가 같다고 다른 도로를 비슷하다고 보지 않도록)"""
+    ra, rb = _road_of(a), _road_of(b)
+    aa, ab = _area_of(a), _area_of(b)
+    area = _sim(aa, ab) if (aa and ab) else 0.7
+    return 0.65 * _sim(ra, rb) + 0.35 * area
+
+
 def _numval(a):
     m = re.match(r"(\d+)", _num(a) or "")
     return int(m.group(1)) if m else None
@@ -172,7 +192,7 @@ def _candidates(key, base, max_calls=34, detail=""):
 
     def good():
         # 건물번호가 같고 도로 이름이 충분히 비슷한 후보가 있으면 그만 찾음
-        return any(num and _num(r) == num and _sim(_street(base), _street(r)) >= 0.7 for r, j, z in out)
+        return any(num and _num(r) == num and _sim(_road_of(base), _road_of(r)) >= 0.7 for r, j, z in out)
 
     _log(f"[확인] {base}" + (f" / {detail}" if detail else ""))
     ask("address", base, analyze_type="similar", size=10)
@@ -220,9 +240,9 @@ def _candidates(key, base, max_calls=34, detail=""):
             roads = []
             for r, j, z in list(out):
                 st = _street(r)
-                if st and st not in roads and _sim(_street(base), st) >= 0.55:
+                if st and st not in roads and _sim(road_w, st.split()[-1]) >= 0.55:
                     roads.append(st)
-            for st in sorted(roads, key=lambda x: -_sim(_street(base), x))[:3]:
+            for st in sorted(roads, key=lambda x: -addr_sim(base, x + " 0"))[:3]:
                 if num:
                     ask("address", f"{st} {num}", size=5)
             if good():
@@ -256,9 +276,9 @@ def _candidates(key, base, max_calls=34, detail=""):
         roads = []
         for r, j, z in list(out):
             st = _street(r)
-            if st and st not in roads and _sim(_street(base), st) >= 0.45:
+            if st and st not in roads and _sim(road_w, st.split()[-1]) >= 0.45:
                 roads.append(st)
-        for st in sorted(roads, key=lambda x: -_sim(_street(base), x))[:2]:
+        for st in sorted(roads, key=lambda x: -addr_sim(base, x + " 0"))[:2]:
             ask("address", f"{st} {num}", size=5)
             ask("keyword", st, size=15)
     if not out:  # 읍·면·동 + 도로 이름 끝부분(예: 만세로)으로 장소 검색
@@ -353,9 +373,9 @@ def check(order, key):
         best = 0
         for c in (r, j):
             same = 1 if (num and _num(c) == num) else 0
-            best = max(best, same + _sim(_street(base), _street(c)))
+            best = max(best, same + addr_sim(base, c))
         if r in by_bld:
-            best += 0.6 if _sim(_street(base), _street(r)) >= 0.5 or (num and _num(r) == num) else 0.3
+            best += 0.6 if _sim(_road_of(base), _road_of(r)) >= 0.5 or (num and _num(r) == num) else 0.3
         return best
     nv = _numval(base)
 
