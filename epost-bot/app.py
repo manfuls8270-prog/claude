@@ -734,6 +734,13 @@ class App:
     # 주문 추가
     def add_orders(self, orders, source):
         now = datetime.now().strftime("%m/%d %H:%M")
+        # 같은 주문(이름·전화·주소가 같고 아직 대기 중)이 또 들어오면 한 번만 넣음
+        key = lambda o: (o.get("name"), re.sub(r"\D", "", o.get("phone") or ""), re.sub(r"\s", "", o.get("address") or ""))
+        waiting = {key(x) for x in self.orders if x.get("status") != "완료"}
+        dup = [o for o in orders if key(o) in waiting]
+        if dup:
+            self.say(f"같은 주문 {len(dup)}건({', '.join(o['name'] for o in dup[:3])})은 이미 표에 있어서 또 넣지 않았어요.")
+            orders[:] = [o for o in orders if key(o) not in waiting]
         for o in orders:
             o.setdefault("id", f"{time.time_ns()}{len(self.orders)}")
             o.update(status="대기", tracking="", source=source, at=now)
@@ -1071,11 +1078,16 @@ class App:
             if win._picked:
                 o["addr_ok"] = True
                 o.pop("addr_cands", None)
-            elif o.get("address") != before:
-                o.pop("addr_ok", None)
-                if self.cfg.get("kakao"):  # 주소를 손으로 고쳤으면 다시 확인
-                    def work(o=o):
+            else:
+                # 사람이 보고 저장했으면 그 주소를 믿고 빨간 표시를 끔 (우체국 검색은 그대로 함)
+                o["addr_ok"] = True
+                o["address"] = op.space_address(o.get("address", ""))
+                if o.get("address") != before and self.cfg.get("kakao"):
+                    def work(o=o):  # 우편번호·지번만 채우고, 못 찾아도 빨갛게 하지 않음
                         n = af.check(o, self.cfg["kakao"])
+                        if o.get("addr_ok") is False:
+                            o["addr_ok"] = True
+                            n = f"ℹ️ {o['name']} 님 주소는 카카오에서 못 찾았지만, 직접 확인한 주소로 우체국에서 검색할게요."
                         self.ui_q.put(("rechecked", [n] if n else []))
                     threading.Thread(target=work, daemon=True).start()
             self.save_orders()
@@ -1192,6 +1204,8 @@ class App:
                                          fg=OK_DOT if on else (BAD_FG if m[1].startswith("❌") else MUTE))
                 elif kind == "add":
                     self.add_orders(m[1], m[2])
+                    if not m[1]:  # 모두 이미 있던 주문
+                        continue
                     bad = sum(1 for o in m[1] if op.missing(o))
                     fixed = sum(1 for o in m[1] if o.get("addr_orig"))
                     msg = f"주문 {len(m[1])}건이 들어왔어요 ({m[2]})."

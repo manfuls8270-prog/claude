@@ -245,6 +245,11 @@ def check(order, key):
     """
     if not key or not order.get("address"):
         return ""
+    try:  # '장터1길17-12', '경남밀양시북성로25' 처럼 붙여 쓴 주소는 띄어 씀
+        import order_parser
+        order["address"] = order_parser.space_address(order["address"])
+    except Exception:
+        pass
     order.pop("addr_guess", None)
     order.pop("jibun", None)
     base, detail = split_base(order["address"])

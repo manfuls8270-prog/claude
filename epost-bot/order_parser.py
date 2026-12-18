@@ -240,7 +240,8 @@ def space_address(addr):
     for w in addr.split():
         m = GLUED.match(w)
         parts = [m.group(k) for k in ("p", "c", "g", "r", "n")] if m else []
-        if m and sum(1 for x in parts[:3] if x) >= 1 and len(w) >= 5:
+        road_num = m and m.group("n") and re.search(r"(로|길)$", m.group("r") or "")  # '장터1길17-12' → '장터1길 17-12'
+        if m and (sum(1 for x in parts[:3] if x) >= 1 or road_num) and len(w) >= 4:
             out.extend(x for x in parts if x)
         else:
             out.append(w)
