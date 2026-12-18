@@ -246,7 +246,18 @@ def clean(text):
 def parse(text, products=(), default_item=""):
     text = clean(text)
     orders = []
+    chunks = []
     for chunk in split_orders(text):
+        # 빈 줄 뒤에 '20kg 5번~등' 처럼 이름·전화·주소 없이 덧붙인 줄은 바로 앞 주문에 붙임
+        if chunks and not find_phone(chunk) and not (REGION.search(chunk) or CITY.search(chunk) or ROADONLY.search(chunk)):
+            chunks[-1] += "\n" + chunk
+        else:
+            chunks.append(chunk)
+    if len(chunks) > 1 and not find_phone(chunks[0]) and not (
+            REGION.search(chunks[0]) or CITY.search(chunks[0]) or ROADONLY.search(chunks[0])):
+        chunks[1] = chunks[0] + "\n" + chunks[1]  # 맨 앞에 덧붙인 줄은 다음 주문에
+        chunks.pop(0)
+    for chunk in chunks:
         o = parse_one(chunk, products)
         if not o["item"]:
             o["item"] = default_item
@@ -262,6 +273,8 @@ def describe(o, n=None):
         f"주소: {('(' + o['zip'] + ') ') if o['zip'] else ''}{o['address'] or '❓없음'}",
         f"상품: {o['item'] or '-'} × {o['qty']}",
     ]
+    if o.get("weight"):
+        lines.append(f"중량: {o['weight']}kg")
     if o["memo"]:
         lines.append(f"메모: {o['memo']}")
     return "\n".join(lines)
