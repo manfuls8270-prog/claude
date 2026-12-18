@@ -58,6 +58,62 @@ def type_into(page, suffix, text):
     box.press("Tab")
 
 
+def _digits(t):
+    return re.sub(r"\D", "", t or "")
+
+
+def type_phone(page, box, phone):
+    """전화번호 칸(000-0000-0000 모양 칸)에 사람이 치듯 한 글자씩 넣고, 들어갔는지 확인합니다."""
+    want = _digits(phone)
+    for text in (phone, want):  # '010-6523-3155' 로 안 되면 숫자만
+        try:
+            box.click(timeout=5000)
+            box.press("Control+a")
+            box.press("Delete")
+            box.press_sequentially(text, delay=40)
+            box.press("Tab")
+            page.wait_for_timeout(200)
+            if _digits(box.input_value(timeout=1500)) == want:
+                return True
+        except Exception:
+            pass
+    try:  # 마지막 방법: 값 바로 넣기
+        box.fill(phone)
+        box.press("Tab")
+        return _digits(box.input_value(timeout=1500)) == want
+    except Exception:
+        return False
+
+
+def fill_phones(page, phone, who="Div01"):
+    """주문인(Div01) 또는 수취인(Div02) 쪽의 전화번호·이동통신 칸에 번호를 넣습니다. 넣은 칸 수를 돌려줌."""
+    if not phone:
+        return 0
+    mobile = _digits(phone).startswith("01")
+    n = 0
+    sel = f'[id*="safaf001k06_form_{who}_"][id$="_input"]'
+    boxes = page.locator(sel)
+    for k in range(boxes.count()):
+        b = boxes.nth(k)
+        try:
+            bid = b.get_attribute("id") or ""
+        except Exception:
+            continue
+        name = bid.split("safaf001k06_form_")[-1]
+        is_tel = re.search(r"Phone|Tel", name, re.I)
+        is_mob = re.search(r"Hp|Mobile|Mbl|Cel|Hand", name, re.I)
+        if not (is_tel or (is_mob and mobile)):
+            continue
+        try:
+            if not b.is_visible() or not b.is_editable():
+                continue
+        except Exception:
+            continue
+        if type_phone(page, b, phone):
+            n += 1
+    return n
+
+
 def watch_dialogs(page, log):
     """사이트가 띄우는 알림창은 '확인'을 누르고, 내용을 기록합니다."""
     if getattr(page, "_dlg_hooked", False):
@@ -417,9 +473,12 @@ def fill_one(page, o, default_kg=""):
     type_into(page, CUST_NAME, o["name"])
     alts = [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
     fill_address(page, o["address"], alts, o.get("jibun", ""))
-    type_into(page, CUST_PHONE, o["phone"])
+    if not fill_phones(page, o["phone"], "Div01"):  # 주문인 전화번호(+이동통신)
+        if not type_phone(page, el(page, CUST_PHONE), o["phone"]):
+            raise RuntimeError(f"전화번호가 들어가지 않았어요: {o['phone']}")
     page.get_by_text("주문인 정보와 동일").first.click()
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(600)
+    fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
     type_into(page, PRODUCT, product_text(o))
     page.get_by_text("내용물추가").first.click()
     page.wait_for_timeout(800)
