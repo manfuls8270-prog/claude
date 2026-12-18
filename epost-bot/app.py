@@ -37,7 +37,7 @@ FONT = ("맑은 고딕", 11) if sys.platform == "win32" else ("TkDefaultFont", 1
 FIELDS = [  # (키, 표 제목, 폭)
     ("status", "상태", 100), ("name", "받는 분", 80), ("phone", "전화", 130), ("zip", "우편번호", 70),
     ("address", "주소", 300), ("item", "상품", 110), ("qty", "수량", 45), ("weight", "중량(kg)", 70), ("memo", "메모", 130),
-    ("tracking", "송장번호", 115), ("source", "들어온 곳", 75),
+    ("tracking", "송장번호", 115), ("source", "들어온 곳", 120),
 ]
 EDITABLE = ["name", "phone", "zip", "address", "item", "qty", "weight", "memo"]
 LABEL = dict((k, t) for k, t, _ in FIELDS)
@@ -206,7 +206,9 @@ class Telegram(threading.Thread):
                 o["id"] = f"{time.time_ns()}"
                 time.sleep(0.001)
             notes = af.check_all(orders, self.cfg.get("kakao"))
-            self.ui_q.put(("add", orders, "텔레그램"))
+            who = msg.get("from") or {}
+            name = (who.get("first_name", "") + " " + who.get("last_name", "")).strip() or who.get("username", "")
+            self.ui_q.put(("add", orders, f"텔레그램·{name}" if group and name else "텔레그램"))
             lines = [f"📦 주문 {len(orders)}건 받았어요.\n"]
             if notes:
                 lines += notes + [""]
@@ -1192,7 +1194,7 @@ class App:
                     self.add_orders(m[1], m[2])
                     bad = sum(1 for o in m[1] if op.missing(o))
                     fixed = sum(1 for o in m[1] if o.get("addr_orig"))
-                    msg = f"{m[2]}로 주문 {len(m[1])}건이 들어왔어요."
+                    msg = f"주문 {len(m[1])}건이 들어왔어요 ({m[2]})."
                     if fixed:
                         msg += f" 주소 {fixed}건은 자동으로 고쳤어요(주황색 줄 — 맞는지 확인)."
                     if bad:
@@ -1201,7 +1203,7 @@ class App:
                     if err:
                         msg += f"  ⚠️ 주소 확인 실패: {err} — '점검하기' 로 확인해 주세요."
                     self.say(msg)
-                    if m[2] == "텔레그램":
+                    if m[2].startswith("텔레그램"):
                         self.root.bell()
                 elif kind == "pick":
                     _, oid, idx, cid, mid = m
