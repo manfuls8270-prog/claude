@@ -99,6 +99,7 @@ def load_config():
             "zip": g("sender", "zip"), "address": g("sender", "address"),
             "weight_kg": g("order", "default_weight_kg", "5"),
             "receipt": g("epost", "receipt_loc", "오지안"),
+            "auto_print": g("epost", "auto_print", "no").lower() == "yes",
         },
         "products": [x.strip() for x in g("order", "products").split(",") if x.strip()],
         # 중량 고르기 단추에 보일 무게들 (config.ini [order] weights = 3,5,10,15,20,25,30)
@@ -570,6 +571,11 @@ class App:
         tk.Checkbutton(bot, text="[등록]·[라벨인쇄] 자동으로 누르기", variable=self.auto_var, command=self.set_auto,
                        bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
                        bd=0, highlightthickness=0).pack(side="left", padx=(14, 0))
+        # 운송장출력 창의 [인쇄] 까지 누를지 (config.ini [epost] auto_print)
+        self.print_var = tk.BooleanVar(value=self.cfg["sender"].get("auto_print", False))
+        tk.Checkbutton(bot, text="운송장 [인쇄] 도 자동으로", variable=self.print_var, command=self.set_auto_print,
+                       bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
+                       bd=0, highlightthickness=0).pack(side="left", padx=(10, 0))
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         ttk.Button(bot, text="우체국 로그인", style="Ghost.TButton", command=self.login_window).pack(side="right", padx=(0, 8))
         ttk.Button(bot, text="옵시디언", style="Ghost.TButton", command=self.obsidian_window).pack(side="right", padx=(0, 8))
@@ -910,6 +916,17 @@ class App:
             ep.confirm = not auto
         self.say("이제 [등록]·[라벨인쇄] 를 프로그램이 자동으로 눌러요." if auto
                  else "이제 입력까지만 하고, [등록]·[라벨인쇄] 는 직접 누르시면 돼요.")
+
+    def set_auto_print(self):
+        on = bool(self.print_var.get())
+        try:
+            set_config("epost", {"auto_print": "yes" if on else "no"})
+        except Exception as e:
+            messagebox.showerror("설정", f"설정을 저장하지 못했어요: {e}")
+            return
+        self.cfg["sender"]["auto_print"] = on
+        self.say("이제 운송장출력 창의 [인쇄] 도 프로그램이 눌러요. (인쇄하면 소포예약이 돼요)" if on
+                 else "운송장출력 창의 [인쇄] 는 직접 누르시면 돼요.")
 
     def weight_menu(self):
         """체크한(또는 고른) 주문들의 중량을 한 번에 정합니다."""

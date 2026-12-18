@@ -955,7 +955,38 @@ def refresh_list(page, receipt=""):
     return False
 
 
-def select_all_and_print(page, notify, confirm=True, receipt=""):
+def click_print_popup(page, wait_ms=15000):
+    """'운송장출력(팝업)' 창 오른쪽 위의 빨간 [인쇄] 를 누릅니다 (목록 화면의 초록 [인쇄] 와 구분)."""
+    js = """() => {
+        const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const titles = [...document.querySelectorAll('div, span')].filter(e => vis(e) && /^운송장출력/.test((e.innerText || '').trim())
+                        && (e.innerText || '').trim().length < 20);
+        if (!titles.length) return null;
+        const t = titles[titles.length - 1].getBoundingClientRect();
+        const btns = [...document.querySelectorAll('div, span')].filter(e => vis(e) && (e.innerText || '').trim() === '인쇄'
+                        && !e.querySelector('div, span'))
+            .map(e => e.getBoundingClientRect())
+            .filter(r => r.top > t.top && r.top < t.bottom + 140 && r.left > t.left);
+        if (!btns.length) return null;
+        const r = btns[0];
+        return [r.left + r.width / 2, r.top + r.height / 2];
+    }"""
+    end = time.time() + wait_ms / 1000
+    while time.time() < end:
+        try:
+            xy = page.evaluate(js)
+        except Exception:
+            xy = None
+        if xy:
+            page.wait_for_timeout(800)  # 창이 다 그려질 때까지
+            page.mouse.click(xy[0], xy[1])
+            page.wait_for_timeout(1500)
+            return True
+        page.wait_for_timeout(500)
+    return False
+
+
+def select_all_and_print(page, notify, confirm=True, receipt="", auto_print=False):
     """등록된 목록을 [조회] 로 새로 불러 모두 선택하고 [라벨인쇄] 를 누릅니다."""
     close_form(page)
     refresh_list(page, receipt)  # 새로 불러오면 체크가 모두 꺼진 상태 → 한 번 눌러 전체 선택
@@ -969,8 +1000,14 @@ def select_all_and_print(page, notify, confirm=True, receipt=""):
     for w in PRINT_WORDS:
         b = page.get_by_text(w, exact=True)
         if b.count():
-            b.first.click()  # 라벨인쇄 → 새 창(인쇄 미리보기)과 라벨 파일 내려받기
-            notify(f"🖨 [{w}] 버튼을 눌렀어요. 새로 뜬 인쇄 창에서 인쇄해 주세요.")
+            b.first.click()  # 라벨인쇄 → '운송장출력(팝업)' 창
+            if auto_print:
+                if click_print_popup(page):
+                    notify(f"🖨 [{w}] → 운송장출력 창의 [인쇄] 까지 눌렀어요.")
+                else:
+                    notify(f"🖨 [{w}] 를 눌렀는데 운송장출력 창의 [인쇄] 를 찾지 못했어요. 직접 눌러 주세요.")
+            else:
+                notify(f"🖨 [{w}] 버튼을 눌렀어요. 운송장출력 창에서 [인쇄] 를 눌러 주세요.")
             return
     notify("🖨 인쇄 버튼을 찾지 못했어요. 크롬에서 [라벨 인쇄] 를 직접 눌러 주세요.")
 
@@ -1001,7 +1038,8 @@ def register_all(page, orders, sender, notify, confirm=True):
     results = _register_each(page, orders, notify, confirm, (sender or {}).get("weight_kg", ""),
                              (sender or {}).get("receipt", ""))
     if any(r is not None for r in results):
-        select_all_and_print(page, notify, confirm, (sender or {}).get("receipt", ""))
+        select_all_and_print(page, notify, confirm, (sender or {}).get("receipt", ""),
+                             bool((sender or {}).get("auto_print")))
     return results
 
 
