@@ -1,5 +1,5 @@
 {
-  "version": 43,
+  "version": 44,
   "note": "전화번호를 한 글자씩 입력 + 수취인 전화번호도 입력",
   "files": [
     "CLAUDE.md",

@@ -548,6 +548,11 @@ def dump_form(page, title=""):
         old = p.read_text(encoding="utf-8") if p.exists() else ""
         text = f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} {title} =====\n" + "\n".join(
             f"{n:<60} [{v}] {vis}" for n, v, vis in rows if vis == "보임" or v) + "\n"
+        try:  # 아래 목록 체크 칸 상태
+            for rid, aria, look in page.evaluate(ROW_CHECK_JS):
+                text += f"체크칸 {rid.split('safaf001k06_')[-1]:<60} [{aria}] {look[:120]}\n"
+        except Exception:
+            pass
         p.write_text((old + text)[-60000:], encoding="utf-8")
     except Exception:
         pass
@@ -570,6 +575,7 @@ def fill_one(page, o, default_kg="", receipt=""):
     fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
     add_contents(page, product_text(o))
     ensure_receiver_row(page, o)
+    check_list_rows(page)
     dump_form(page, o.get("name", ""))
 
 
@@ -595,6 +601,44 @@ def add_contents(page, text):
         if any(text.split()[-1] in t for t in grid_texts(page, "grdMultiAddCont")):
             return True
     raise RuntimeError(f"아래 오른쪽 '내용물정보' 목록에 '{text}' 줄이 생기지 않았어요. [내용물추가] 를 눌러 주세요")
+
+
+ROW_CHECK_JS = """() => [...document.querySelectorAll('[id*="safaf001k06_form_grd"][id$="_controlcheckbox_chkimg"]')]
+    .filter(e => /_body_gridrow_\\d+_cell_/.test(e.id))
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+    .map(e => {
+        const box = e.closest('[id$="_controlcheckbox"]') || e.parentElement;
+        const aria = (box && (box.getAttribute('aria-checked') || box.getAttribute('userstatus') || box.getAttribute('status'))) || '';
+        const look = getComputedStyle(e).backgroundImage + '|' + (e.getAttribute('src') || '') + '|' + e.className + '|' + (e.innerHTML || '').slice(0, 80);
+        return [e.id, aria, look];
+    })"""
+
+
+def check_list_rows(page):
+    """아래 '수취인정보'·'내용물정보' 목록의 줄마다 체크 칸을 켭니다 (체크돼야 [등록] 이 됨).
+    새로 생긴 줄은 꺼져 있으므로 한 번 누르고, 모양이 바뀌었는지 확인합니다."""
+    try:
+        rows = page.evaluate(ROW_CHECK_JS)
+    except Exception:
+        rows = []
+    done = 0
+    for rid, aria, look in rows:
+        if aria.lower() in ("true", "checked", "check", "selected"):
+            done += 1
+            continue
+        try:
+            page.locator(f'[id="{rid}"]').click(timeout=3000)
+            page.wait_for_timeout(300)
+            after = {r[0]: r for r in page.evaluate(ROW_CHECK_JS)}.get(rid)
+            if after and after[1] == aria and after[2] == look:  # 모양이 그대로면 감싼 칸을 눌러 봄
+                page.locator(f'[id="{rid}"]').locator("xpath=..").click(timeout=3000)
+                page.wait_for_timeout(300)
+            done += 1
+        except Exception:
+            pass
+    if not done:
+        raise RuntimeError("아래 '수취인정보'·'내용물정보' 목록의 체크 칸을 찾지 못했어요. 직접 체크하고 [등록] 을 눌러 주세요")
+    return done
 
 
 def grid_texts(page, grid="safaf001k06_form_grd"):
