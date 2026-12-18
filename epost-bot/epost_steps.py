@@ -215,10 +215,30 @@ def wait_for_login(page, timeout_sec=300):
 
 # ── 개별등록 화면 ───────────────────────────
 def open_form(page):
+    """개별등록 창을 엽니다. [등록] 하면 사이트가 창을 닫으므로, 다음 건마다 목록 위 빨간 [개별등록] 을 다시 누릅니다."""
     if visible(page, CUST_NAME, 1000):
         return
-    el(page, TOP_MENU).get_by_text("계약소포").click()
-    page.get_by_text("개별등록").first.click()
+    page.wait_for_timeout(1500)  # 등록 뒤 알림·창 닫힘이 끝나기를 기다림
+    if visible(page, CUST_NAME, 1000):
+        return
+    for attempt in range(2):
+        # ① 신청정보등록 목록 위의 [개별등록] 단추 (보이는 것)
+        try:
+            bs = page.get_by_text("개별등록", exact=True)
+            for k in range(bs.count() - 1, -1, -1):
+                b = bs.nth(k)
+                if b.is_visible():
+                    b.click(timeout=5000)
+                    el(page, CUST_NAME).wait_for(state="visible", timeout=15000)
+                    return
+        except Exception:
+            pass
+        # ② 위 메뉴 '계약소포' → '개별등록'
+        try:
+            el(page, TOP_MENU).get_by_text("계약소포").click()
+            page.wait_for_timeout(1500)
+        except Exception:
+            pass
     el(page, CUST_NAME).wait_for(state="visible", timeout=WAIT)
 
 
@@ -1037,7 +1057,11 @@ def register_all(page, orders, sender, notify, confirm=True):
     save_downloads(page, notify)
     results = _register_each(page, orders, notify, confirm, (sender or {}).get("weight_kg", ""),
                              (sender or {}).get("receipt", ""))
-    if any(r is not None for r in results):
+    failed = [o["name"] for o, r in zip(orders, results) if r is None]
+    if failed:
+        notify(f"⚠️ {len(orders)}건 중 {len(failed)}건({', '.join(failed[:5])})이 등록되지 않아 [라벨인쇄] 는 하지 않았어요. "
+               "고친 뒤 다시 [우체국 등록 시작] 을 누르면, 이미 등록된 건과 함께 인쇄돼요.")
+    elif any(r is not None for r in results):
         select_all_and_print(page, notify, confirm, (sender or {}).get("receipt", ""),
                              bool((sender or {}).get("auto_print")))
     return results
