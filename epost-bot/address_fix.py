@@ -125,11 +125,22 @@ def _log(line):
         pass
 
 
-def _candidates(key, base, max_calls=34):
+def building_name(detail):
+    """상세주소에서 건물·가게 이름 (궁전맨션, 아시아마트 …). 102동·501호·2층 같은 것은 뺌."""
+    for w in re.sub(r"[(),]", " ", detail or "").split():
+        if re.search(r"\d", w) or len(w) < 2 or re.fullmatch(r"[가-힣]{1,3}(동|호|층|리)", w):
+            continue
+        if re.fullmatch(r"[가-힣A-Za-z]{2,15}", w):
+            return w
+    return ""
+
+
+def _candidates(key, base, max_calls=34, detail=""):
     """여러 방법으로 검색해서 후보 [(도로명주소, 지번주소, 우편번호)] 를 모읍니다.
     1) 그대로  2) 장소(키워드) 검색  3) 도로 이름을 한 글자씩 줄여 검색
     4) 주변에서 찾은 도로 이름 + 건물번호로 다시 검색  5) 뒤 낱말을 줄여 검색"""
     out, seen_q, calls = [], set(), [0]
+    by_building = set()  # 건물 이름으로 찾은 주소
     num = _num(base)
     words = base.split()
     road_i = len(words) - 2 if num and len(words) >= 3 else len(words) - 1
@@ -163,8 +174,19 @@ def _candidates(key, base, max_calls=34):
         # 건물번호가 같고 도로 이름이 충분히 비슷한 후보가 있으면 그만 찾음
         return any(num and _num(r) == num and _sim(_street(base), _street(r)) >= 0.7 for r, j, z in out)
 
-    _log(f"[확인] {base}")
+    _log(f"[확인] {base}" + (f" / {detail}" if detail else ""))
     ask("address", base, analyze_type="similar", size=10)
+    # 건물·가게 이름이 있으면 '영천시 궁전맨션' 처럼 찾아 봄 (도로명·번호를 틀려도 건물로 맞는 주소를 앎)
+    bld = building_name(detail)
+    if bld and not good():
+        towns = [w for w in area if re.search(r"(시|군|구|읍|면|동)$", w)] or area[-1:]
+        for t in reversed(towns):
+            before = len(out)
+            ask("keyword", f"{t} {bld}", size=10)
+            for r, j, z in out[before:]:
+                by_building.add(r)
+            if len(out) > before:
+                break
     if not good():
         ask("keyword", base, size=10)
     # 도·시 이름을 잘못 썼을 수 있으니 (경북 밀양시 → 경남) 앞 낱말을 빼고 '시·군 + 도로 + 번호', '도로 + 번호' 로도
@@ -286,6 +308,7 @@ def _candidates(key, base, max_calls=34):
                 pass
         fixed.append((road, jibun, zipc))
     _log(f"  → 후보 {len(fixed)}개: " + " | ".join(r for r, j, z in fixed[:5]))
+    _candidates.by_building = by_building
     return fixed
 
 
@@ -305,7 +328,7 @@ def check(order, key):
     order.pop("jibun", None)
     base, detail = split_base(order["address"])
     try:
-        cands = _candidates(key, base)
+        cands = _candidates(key, base, detail=detail)
     except Exception as e:
         order["addr_ok"] = None  # 인터넷 문제 → 판단 보류
         code = getattr(e, "code", None)
@@ -323,12 +346,16 @@ def check(order, key):
         return f"⚠️ 주소를 찾지 못했어요: {base}"
     num = _num(base)
 
+    by_bld = getattr(_candidates, "by_building", set())
+
     def score(r, j):
-        # 건물번호가 같은지 + 앞부분이 얼마나 비슷한지
+        # 건물번호가 같은지 + 앞부분이 얼마나 비슷한지 (+ 건물 이름으로 찾은 주소면 더 믿음)
         best = 0
         for c in (r, j):
             same = 1 if (num and _num(c) == num) else 0
             best = max(best, same + _sim(_street(base), _street(c)))
+        if r in by_bld:
+            best += 0.6 if _sim(_street(base), _street(r)) >= 0.5 or (num and _num(r) == num) else 0.3
         return best
     nv = _numval(base)
 
