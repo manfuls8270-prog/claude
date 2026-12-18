@@ -4,7 +4,14 @@ AI를 쓰지 않고 정해진 규칙으로만 찾기 때문에 비용이 들지 
 """
 import re
 
-PHONE = re.compile(r"(0\d{1,2})[\s.\-)]*(\d{3,4})[\s.\-]*(\d{4})")
+PHONE = re.compile(r"(?:\+?82[\s.\-]*\(?0?\)?|(?<![\d]))(0?1[016789]|0\d{1,2})[\s.\-)]*(\d{3,4})[\s.\-]*(\d{4})(?!\d)")
+# 가게·건물 이름 끝말 (주소 뒤의 '아시아마트', '행복상회' 같은 것은 상세주소)
+PLACE = ("아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터|마을|아이파크|자이|푸르지오|"
+         "힐스테이트|래미안|더샵|e편한세상|롯데캐슬|스위첸|팰리스|마트|슈퍼|상회|상사|식당|농장|농원|약국|병원|의원|한의원|"
+         "학교|교회|회사|공장|사무실|매장|본점|지점|편의점|카페|은행|부동산|미용실|호텔|펜션|원룸|경비실|관리실|기숙사|"
+         r"상점|가든|시장|공판장|청과|유통|물류|창고|하우스|기업|산업|㈜|\(주\)")
+# 흔한 성씨 (이름 고를 때 우선)
+SURNAME = set("김이박최정강조윤장임한오서신권황안송류유홍전고문양손배백허남심노하곽성차주우구민나진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예경봉사부가복태목형피두감음빈동온호범좌")
 ZIP = re.compile(r"\(?\b(\d{5})\b\)?")
 QTY = re.compile(r"(\d+)\s*(박스|상자|box|BOX|개|건|봉|팩)")
 REGION = re.compile(
@@ -24,11 +31,28 @@ LABELS = {
     "qty": ["수량", "박스수", "개수"],
     "memo": ["메모", "요청사항", "배송메모", "배송메세지", "배송메시지", "요청"],
 }
+ALL_LABELS = "|".join(sorted({re.escape(w) for ws in LABELS.values() for w in ws if len(w) >= 2 and w not in ("고객", "번호", "상품", "요청")}, key=len, reverse=True))
+LABELED_LINE = re.compile(r"\s*(?:[^:：]{1,10}\s*[:：]|(?:" + ALL_LABELS + r")\s+\S)")
 NAME = re.compile(r"^[가-힣]{2,5}$|^[A-Za-z][A-Za-z ]{1,30}$")
 
 
 def fmt_phone(m):
-    return f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+    a = m.group(1)
+    if not a.startswith("0"):  # '10-1234-5678', '+82 10…' → 010
+        a = "0" + a
+    return f"{a}-{m.group(2)}-{m.group(3)}"
+
+
+def find_phone(text):
+    """휴대폰(010 등)을 먼저, 없으면 일반 전화번호를 찾습니다."""
+    best = None
+    for m in PHONE.finditer(text):
+        a = m.group(1).lstrip("0")
+        if re.fullmatch(r"1[016789]", a) and len(m.group(2)) in (3, 4):
+            return m
+        if m.group(1).startswith("0") and best is None:
+            best = m
+    return best
 
 
 # 텔레그램 PC 에서 여러 메시지를 복사하면 붙는 머리줄. 예) "홍길동, [14.12.26 10:01]" / "[오전 10:01] 홍길동:"
@@ -63,6 +87,8 @@ def parse_labeled(text):
     for line in text.splitlines():
         line = strip_lead(line)
         m = re.match(r"\s*([^:：]{1,10})\s*[:：]\s*(.+)", line)
+        if not m:  # '받는분 홍길동', '연락처 010-…' 처럼 콜론 없이 제목을 쓴 줄
+            m = re.match(r"\s*(" + ALL_LABELS + r")\s+(.+)", line)
         if not m:
             continue
         key, val = m.group(1).strip(), m.group(2).strip()
@@ -79,15 +105,15 @@ def parse_one(text, products=()):
 
     rest = text
     if lab:  # 제목이 붙은 줄은 지우고 남은 글만 더 살펴봅니다
-        rest = "\n".join(l for l in text.splitlines() if not re.match(r"\s*[^:：]{1,10}\s*[:：]", strip_lead(l)))
+        rest = "\n".join(l for l in text.splitlines() if not LABELED_LINE.match(strip_lead(l)))
 
     # 전화번호
     if order["phone"]:
-        m = PHONE.search(order["phone"])
+        m = find_phone(order["phone"])
         if m:
             order["phone"] = fmt_phone(m)
     else:
-        m = PHONE.search(rest)
+        m = find_phone(rest)
         if m:
             order["phone"] = fmt_phone(m)
             rest = rest.replace(m.group(0), " ")
@@ -123,7 +149,7 @@ def parse_one(text, products=()):
             if m:
                 addr = line[m.start():].strip()
                 # 다음 줄이 상세주소(동/호/층)처럼 보이면 붙입니다
-                if i + 1 < len(lines) and re.search(r"\d+\s*(동|호|층)|아파트|빌라|타워|상가", lines[i + 1]) \
+                if i + 1 < len(lines) and re.search(r"\d+\s*(동|호|층)|" + PLACE, lines[i + 1]) \
                         and not NAME.match(lines[i + 1]):
                     addr += " " + lines[i + 1]
                     lines[i + 1] = ""
@@ -142,12 +168,12 @@ def parse_one(text, products=()):
     # 주소 끝에 붙은 다른 내용(상품 코드·무게·상품 이름 등)은 떼어 메모로:
     # 마지막 '주소다운 낱말'(건물번호, 102동, 501호, 2층, OO맨션 …) 뒤는 주소가 아님
     ws = order["address"].split()
-    addr_like = re.compile(r"^(\(.*\)|.*\d+(-\d+)?(동|호|층|호실|번지|관|가|단지|블록|차)?,?|.*(아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터|마을|아이파크|자이|푸르지오|힐스테이트|래미안|더샵|e편한세상|롯데캐슬|스위첸|팰리스)\S*|"
+    addr_like = re.compile(r"^(\(.*\)|.*\d+(-\d+)?(동|호|층|호실|번지|관|가|단지|블록|차)?,?|.*(" + PLACE + r")\S*|"
                            r".*(시|군|구|읍|면|동|리|로|길|대로|도))$")
     code = re.compile(r"^([A-Za-z]{1,3}\d{1,4}|\d+(\.\d+)?(kg|KG|Kg|키로|킬로|박스|상자|개|BOX|box))$")
     # 건물번호/번지(처음 나오는 숫자 낱말) 뒤에서는 숫자가 든 낱말·건물 이름·괄호만 주소로 봄
     #  ('홍길동' 처럼 '동'으로 끝나는 이름이 주소에 붙지 않도록)
-    after = re.compile(r"^(\(.*\)?|.*\)|.*\d.*|.*(아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터|마을|아이파크|자이|푸르지오|힐스테이트|래미안|더샵|e편한세상|롯데캐슬|스위첸|팰리스)\S*)$")
+    after = re.compile(r"^(\(.*\)?|.*\)|.*\d.*|.*(" + PLACE + r")\S*)$")
     num_i = next((k for k, w in enumerate(ws) if re.search(r"\d", w) and not code.match(w)), None)
     last = -1
     for k, w in enumerate(ws):
@@ -168,12 +194,25 @@ def parse_one(text, products=()):
 
     # 이름: 남은 글에서 2~5글자 한글 단어
     if not order["name"]:
-        for tok in re.split(r"[\s,/]+", rest):
-            tok = tok.strip("()[]님")
-            if NAME.match(tok) and tok not in ("고객", "주문", "배송", "택배"):
-                order["name"] = tok
-                rest = rest.replace(tok, " ", 1)
-                break
+        skip = {"고객", "주문", "배송", "택배", "주소", "연락처", "전화", "받는분", "보내는분", "메모", "부탁", "감사", "문의"}
+        cands = []
+        for k, raw in enumerate(re.split(r"[\s,/]+", rest)):
+            tok = re.sub(r"(고객님|님|씨|앞)$", "", raw.strip("()[]<>"))
+            if not NAME.match(tok) or tok in skip or re.search(PLACE, tok):
+                continue
+            score = 0
+            if re.fullmatch(r"[가-힣]{2,4}", tok):
+                score += 2
+                if tok[0] in SURNAME:
+                    score += 2
+                if len(tok) == 3:
+                    score += 1
+            cands.append((-score, k, tok, raw))
+        if cands:
+            cands.sort()
+            _, _, tok, raw = cands[0]
+            order["name"] = tok
+            rest = rest.replace(raw, " ", 1)
 
     # 중량 ('10kg', '5 키로') → 중량 칸
     m = re.search(r"(?<![\d.])(\d+(?:\.\d+)?)\s*(?:kg|KG|Kg|키로|킬로)(?![A-Za-z가-힣])", rest)
