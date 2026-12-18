@@ -58,8 +58,7 @@ class Epost:
         if self._ctx is None:
             from playwright.sync_api import sync_playwright
             self._pw = sync_playwright().start()
-            self._ctx = self._pw.chromium.launch_persistent_context(
-                str(PROFILE),
+            opts = dict(
                 channel="chrome",          # 컴퓨터에 설치된 크롬 사용
                 headless=not self.show,
                 accept_downloads=True,
@@ -69,6 +68,10 @@ class Epost:
                 ignore_default_args=["--disable-extensions",
                                      "--disable-component-extensions-with-background-pages"],
             )
+            try:  # 크롬 보안 칸막이를 켬 ('--no-sandbox' 경고 줄이 안 뜸)
+                self._ctx = self._pw.chromium.launch_persistent_context(str(PROFILE), chromium_sandbox=True, **opts)
+            except Exception:  # 이 컴퓨터에서 안 되면 예전 방식으로
+                self._ctx = self._pw.chromium.launch_persistent_context(str(PROFILE), **opts)
             allow_local_print(self._ctx)
         pages = [p for p in self._ctx.pages if not p.is_closed()]
         pg = pages[0] if pages else self._ctx.new_page()

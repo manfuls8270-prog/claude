@@ -614,6 +614,11 @@ def dump_form(page, title=""):
         old = p.read_text(encoding="utf-8") if p.exists() else ""
         text = f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} {title} =====\n" + "\n".join(
             f"{n:<60} [{v}] {vis}" for n, v, vis in rows if vis == "보임" or v) + "\n"
+        try:  # 위쪽 체크 칸 모양 (켜짐/꺼짐 구분용)
+            for t, look, i in page.evaluate(CHECKBOX_JS):
+                text += f"체크칸 {t[:20]:<20} {i.split('safaf001k06_')[-1]:<45} {look[:160]}\n"
+        except Exception:
+            pass
         try:  # 아래 목록 체크 칸 상태
             for rid, aria, look in page.evaluate(ROW_CHECK_JS):
                 text += f"체크칸 {rid.split('safaf001k06_')[-1]:<60} [{aria}] {look[:120]}\n"
@@ -642,7 +647,7 @@ def fill_one(page, o, default_kg="", receipt=""):
     if not fill_phones(page, o["phone"], "Div01"):  # 주문인 전화번호(+이동통신)
         if not type_phone(page, el(page, CUST_PHONE), o["phone"]):
             raise RuntimeError(f"전화번호가 들어가지 않았어요: {o['phone']}")
-    log_step("주문인 정보와 동일 (두 번)")
+    log_step("주문인 정보와 동일")
     same_as_orderer(page, o["name"])   # ① '주문인 정보와 동일' 체크 (수취인 칸이 채워짐)
     fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
     clear_inquiry(page)
@@ -660,24 +665,65 @@ def fill_one(page, o, default_kg="", receipt=""):
     dump_form(page, o.get("name", ""))
 
 
+CHECKBOX_JS = """() => {
+    // 개별등록 화면의 체크 칸들: [글자, 모양] — 켜진 칸('도로명')과 꺼진 칸('…유지', '초소형소포')의 모양을 견줘 상태를 압니다
+    const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    return [...document.querySelectorAll('[id*="safaf001k06_form"][id$="chkimg"]')]
+        .filter(e => !e.id.includes('_grd') && vis(e))
+        .map(e => {
+            const box = e.parentElement;
+            const look = [getComputedStyle(e).backgroundImage, getComputedStyle(e).backgroundPosition, e.className,
+                          e.getAttribute('status') || '', e.getAttribute('userstatus') || '',
+                          box.getAttribute('status') || '', box.getAttribute('userstatus') || '',
+                          box.getAttribute('aria-checked') || '', (e.innerHTML || '').slice(0, 60)].join('|');
+            return [(box.innerText || '').trim(), look, e.id];
+        });
+}"""
+
+
+def equal_checked(page):
+    """'주문인 정보와 동일' 이 켜져 있으면 True, 꺼져 있으면 False, 모르면 None."""
+    try:
+        boxes = page.evaluate(CHECKBOX_JS)
+    except Exception:
+        return None
+    eq = [l for t, l, i in boxes if "주문인 정보와 동일" in t or "Equal" in i]
+    on = [l for t, l, i in boxes if t == "도로명"]          # 보통 켜져 있음
+    off = [l for t, l, i in boxes if "입력내용 유지" in t or "초소형" in t or "안심소포" in t]  # 보통 꺼져 있음
+    if not eq:
+        return None
+    look = eq[0]
+    if "true" in look.lower().split("|") or "checked" in look.lower().split("|"):
+        return True
+    if on and look == on[0] and not (off and look == off[0]):
+        return True
+    if off and look == off[0] and not (on and look == on[0]):
+        return False
+    return None
+
+
 def same_as_orderer(page, name):
-    """'주문인 정보와 동일' 이 켜져 수취인 이름이 주문인과 같아지게 합니다 (이미 켜져 있으면 끄지 않음)."""
+    """'주문인 정보와 동일' 을 켭니다. 켜졌는지 직접 보고 꺼져 있을 때만 누릅니다 (켜진 칸을 끄지 않음)."""
     def recv():
         try:
             return (el(page, RECV_NAME).input_value(timeout=2000) or "").strip()
         except Exception:
             return ""
-    box = page.get_by_text("주문인 정보와 동일").first
-    # 이미 체크돼 보여도 사이트가 내용을 옮기도록 끄고 다시 켬 (두 번 누르기, 사장님 확인 2026-12-18)
-    box.click()
-    page.wait_for_timeout(600)
-    box.click()
-    page.wait_for_timeout(800)
-    for attempt in range(2):
-        if recv() == name.strip():
-            return True
-        box.click()
-        page.wait_for_timeout(800)
+    box = page.get_by_text("주문인 정보와 동일", exact=True).first
+    state = equal_checked(page)
+    log_step(f"주문인 정보와 동일: 처음 상태 {state}")
+    if state is None:
+        # 상태를 모르면: 수취인 이름이 이미 같으면 켜진 것으로 보고 그대로, 아니면 한 번 누름
+        if recv() != name.strip():
+            box.click()
+            page.wait_for_timeout(800)
+    else:
+        for attempt in range(3):
+            if equal_checked(page):
+                break
+            box.click()
+            page.wait_for_timeout(800)
+    log_step(f"주문인 정보와 동일: 나중 상태 {equal_checked(page)}")
     if recv() == name.strip():
         return True
     type_into(page, RECV_NAME, name)  # 마지막 방법: 수취인 이름을 직접
