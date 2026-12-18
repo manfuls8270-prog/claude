@@ -571,7 +571,35 @@ def fill_one(page, o, default_kg="", receipt=""):
     type_into(page, PRODUCT, product_text(o))
     page.get_by_text("내용물추가").first.click()
     page.wait_for_timeout(800)
+    ensure_receiver_row(page, o)
     dump_form(page, o.get("name", ""))
+
+
+def grid_texts(page):
+    """개별등록 아래 목록(수취인정보·내용물정보)에 보이는 줄들의 글자."""
+    try:
+        return page.evaluate("""() => [...document.querySelectorAll('[id*="safaf001k06_form_grd"][id*="_body_gridrow_"]')]
+            .filter(e => /_body_gridrow_\\d+$/.test(e.id) || /_body_gridrow_\\d+_cell_/.test(e.id))
+            .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+            .map(e => e.innerText || '')""")
+    except Exception:
+        return []
+
+
+def ensure_receiver_row(page, o):
+    """아래 '수취인정보' 목록에 받는 분 줄이 떠야 [등록] 이 됩니다. 없으면 '주문인·수취인 추가' 를 누릅니다."""
+    name = (o.get("name") or "").strip()
+    if not name or any(name in t for t in grid_texts(page)):
+        return True
+    try:
+        b = page.get_by_text(re.compile(r"주문인\s*·?\s*수취인\s*추가")).first
+        b.click(timeout=5000)
+        page.wait_for_timeout(1000)
+    except Exception:
+        pass
+    if any(name in t for t in grid_texts(page)):
+        return True
+    raise RuntimeError(f"아래 '수취인정보' 목록에 {name} 줄이 생기지 않았어요. [소포정보, 주문인·수취인 추가] 를 눌러 주세요")
 
 
 def reg_button(page):
