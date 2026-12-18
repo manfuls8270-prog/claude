@@ -24,6 +24,7 @@ RECV_NAME = F + "Div02_ipbReceiverName_input"       # 받는 분 이름
 AMT_CHECK = F + "grdMultiAddAmt_body_gridrow_0_cell_0_0_controlcheckbox_chkimg"
 PRODUCT = F + "Div03_ipbProductName_input"          # 상품(내용물) 이름
 WEIGHT = F + "Div00_ipbRealWeight_input"            # 실중량(kg)  — 녹화(2026-12-15)
+RECEIPT_LOC = "Div00_cbbReceiptLoc"                 # 주문접수처 고르기 칸
 CONT_ALL = F + "grdMultiAddCont_head_gridrow_-1_cell_-1_0_controlcheckbox_chkimg"
 REG_BTN = F + "btnMultiReg"                         # 등록 버튼
 Z = "retrieveCustInfoZipcd_form_"                   # 우편번호검색 창
@@ -466,6 +467,49 @@ def fill_address_popup(page, bases, detail, jibun=""):
     return base, query
 
 
+def set_combo(page, key, text):
+    """넥사크로 고르기 칸(예: 주문접수처)에서 text 항목을 고릅니다. 이미 그 값이면 그대로 둡니다."""
+    if not text:
+        return True
+    edit = page.locator(f'[id$="{key}_comboedit_input"]').first
+    def now():
+        try:
+            return (edit.input_value(timeout=2000) or "").strip()
+        except Exception:
+            return ""
+    if now() == text:
+        return True
+    for attempt in range(2):
+        try:
+            page.locator(f'[id$="{key}_dropbutton"]').first.click(timeout=5000)
+            page.wait_for_timeout(700)
+            # 펼쳐진 목록에서 글자가 정확히 같은 항목
+            for scope in (page.locator(f'[id*="{key}"]'), page):
+                items = scope.get_by_text(text, exact=True)
+                for k in range(items.count() - 1, -1, -1):
+                    it = items.nth(k)
+                    if it.is_visible() and it.evaluate("e => e.tagName").lower() not in ("input", "textarea"):
+                        it.click(timeout=3000)
+                        page.wait_for_timeout(500)
+                        if now() == text:
+                            return True
+                        break
+        except Exception:
+            pass
+        try:  # 직접 글자로 넣어 보기
+            edit.click(timeout=3000)
+            edit.press("Control+a")
+            edit.press_sequentially(text, delay=60)
+            page.wait_for_timeout(400)
+            edit.press("Enter")
+            page.wait_for_timeout(500)
+            if now() == text:
+                return True
+        except Exception:
+            pass
+    return now() == text
+
+
 def fill_weight(page, kg):
     """실중량(kg) 칸에 무게를 넣습니다."""
     if not kg:
@@ -509,9 +553,11 @@ def dump_form(page, title=""):
         pass
 
 
-def fill_one(page, o, default_kg=""):
+def fill_one(page, o, default_kg="", receipt=""):
     """주문 1건을 개별등록 화면에 입력합니다 (등록 버튼 전까지). 녹화(2026-12-15) 순서."""
     open_form(page)
+    if receipt and not set_combo(page, RECEIPT_LOC, receipt):
+        raise RuntimeError(f"주문접수처를 '{receipt}' 로 고르지 못했어요")
     fill_weight(page, o.get("weight") or default_kg)
     type_into(page, CUST_NAME, o["name"])
     alts = [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
@@ -611,13 +657,14 @@ def register_all(page, orders, sender, notify, confirm=True):
     """주문들을 한 건씩 입력·등록한 뒤, 마지막에 한 번에 라벨 인쇄로 넘어갑니다.
     결과: 주문마다 '' (등록) 또는 None (못 함)"""
     save_downloads(page, notify)
-    results = _register_each(page, orders, notify, confirm, (sender or {}).get("weight_kg", ""))
+    results = _register_each(page, orders, notify, confirm, (sender or {}).get("weight_kg", ""),
+                             (sender or {}).get("receipt", ""))
     if any(r is not None for r in results):
         select_all_and_print(page, notify, confirm)
     return results
 
 
-def _register_each(page, orders, notify, confirm, default_kg=""):
+def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
     log = []
     watch_dialogs(page, log)
     results = []
@@ -625,7 +672,7 @@ def _register_each(page, orders, notify, confirm, default_kg=""):
         tag = f"[{i}/{len(orders)}] {o['name']}"
         try:
             log.clear()
-            fill_one(page, o, default_kg)
+            fill_one(page, o, default_kg, receipt)
             if confirm:
                 notify(f"✍️ {tag} 입력했어요. 크롬 화면을 확인하고 [등록] 을 눌러 주세요. (15분 기다려요)")
                 if not wait_user_register(page):

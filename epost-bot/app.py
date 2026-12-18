@@ -98,6 +98,7 @@ def load_config():
             "name": g("sender", "name"), "phone": g("sender", "phone"),
             "zip": g("sender", "zip"), "address": g("sender", "address"),
             "weight_kg": g("order", "default_weight_kg", "5"),
+            "receipt": g("epost", "receipt_loc", "오지안"),
         },
         "products": [x.strip() for x in g("order", "products").split(",") if x.strip()],
         "default_item": g("order", "default_item"),
