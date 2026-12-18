@@ -589,6 +589,17 @@ def product_text(o):
     return " ".join(codes + [item]).strip()
 
 
+def log_step(text):
+    """진행 단계를 '입력점검.txt' 에 한 줄씩 적습니다 (어디서 멈췄는지 알기 위해)."""
+    try:
+        from pathlib import Path
+        p = Path(__file__).resolve().parent / "입력점검.txt"
+        old = p.read_text(encoding="utf-8") if p.exists() else ""
+        p.write_text((old + f"[{time.strftime('%H:%M:%S')}] {text}\n")[-60000:], encoding="utf-8")
+    except Exception:
+        pass
+
+
 def dump_form(page, title=""):
     """개별등록 화면의 모든 입력칸 이름과 값을 '입력점검.txt' 에 적습니다 (안 들어간 칸을 찾기 위해)."""
     try:
@@ -615,26 +626,37 @@ def dump_form(page, title=""):
 
 def fill_one(page, o, default_kg="", receipt=""):
     """주문 1건을 개별등록 화면에 입력합니다 (등록 버튼 전까지). 녹화(2026-12-15) 순서."""
+    log_step(f"--- {o.get('name','')} 시작: 개별등록 열기")
     open_form(page)
+    log_step("주문접수처")
     if receipt and not set_combo(page, RECEIPT_LOC, receipt):
         raise RuntimeError(f"주문접수처를 '{receipt}' 로 고르지 못했어요")
+    log_step("포장박스 무게")
     fill_weight(page, o.get("weight") or default_kg)
+    log_step("주문인 이름")
     type_into(page, CUST_NAME, o["name"])
+    log_step("주소 (우편번호검색)")
     alts = [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
     fill_address(page, o["address"], alts, o.get("jibun", ""))
+    log_step("주문인 전화")
     if not fill_phones(page, o["phone"], "Div01"):  # 주문인 전화번호(+이동통신)
         if not type_phone(page, el(page, CUST_PHONE), o["phone"]):
             raise RuntimeError(f"전화번호가 들어가지 않았어요: {o['phone']}")
+    log_step("주문인 정보와 동일 (두 번)")
     same_as_orderer(page, o["name"])   # ① '주문인 정보와 동일' 체크 (수취인 칸이 채워짐)
     fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
     clear_inquiry(page)
     dump_form(page, o.get("name", "") + " (추가 전)")
+    log_step("주문인·수취인 추가")
     ensure_receiver_row(page, o)       # ② [소포정보, 주문인·수취인 추가] → 아래 왼쪽 목록에 줄
+    log_step("상품명 → 내용물추가")
     add_contents(page, product_text(o))  # ③ 상품명 → [내용물추가] → 아래 오른쪽 목록에 줄
+    log_step("아래 목록 체크")
     try:
         check_list_rows(page)
     except RuntimeError:
-        pass  # 체크 칸이 없어도 [등록] 은 됨 (사장님 화면 2026-12-18)
+        pass
+    log_step("입력 끝 → 등록 차례")  # 체크 칸이 없어도 [등록] 은 됨 (사장님 화면 2026-12-18)
     dump_form(page, o.get("name", ""))
 
 
@@ -719,8 +741,12 @@ def add_contents(page, text):
         else:
             page.get_by_text("내용물추가").first.click(timeout=5000)
         page.wait_for_timeout(1000)
-        if any(text.split()[-1] in t for t in grid_texts(page, "grdMultiAddCont")):
+        rows = grid_texts(page, "grdMultiAddCont")
+        if any(text.split()[-1] in t for t in rows):
             return True
+        if not any(t.strip() for t in grid_texts(page)):
+            log_step("내용물 목록을 읽지 못함 (단추는 누름) → 계속 진행")
+            return True  # 목록을 못 읽으면 같은 줄을 또 넣지 않도록 다시 누르지 않음
     raise RuntimeError(f"아래 오른쪽 '내용물정보' 목록에 '{text}' 줄이 생기지 않았어요. [내용물추가] 를 눌러 주세요")
 
 
@@ -778,14 +804,28 @@ def ensure_receiver_row(page, o):
     name = (o.get("name") or "").strip()
     if not name or any(name in t for t in grid_texts(page)):
         return True
-    try:
-        b = page.get_by_text(re.compile(r"주문인\s*·?\s*수취인\s*추가")).first
-        b.click(timeout=5000)
-        page.wait_for_timeout(1000)
-    except Exception:
-        pass
-    if any(name in t for t in grid_texts(page)):
+    clicked = False
+    for pat in (r"주문인.{0,3}수취인\s*추가", r"수취인\s*추가"):
+        try:
+            bs = page.get_by_text(re.compile(pat))
+            for k in range(bs.count()):
+                if bs.nth(k).is_visible():
+                    bs.nth(k).click(timeout=5000)
+                    clicked = True
+                    break
+        except Exception:
+            pass
+        if clicked:
+            break
+    page.wait_for_timeout(1200)
+    rows = grid_texts(page)
+    if any(name in t for t in rows):
         return True
+    if clicked and not any(t.strip() for t in rows):
+        log_step("수취인 목록을 읽지 못함 (단추는 누름) → 계속 진행")
+        return True  # 목록 모양을 못 읽는 것뿐일 수 있음 → 계속
+    if not clicked:
+        raise RuntimeError("[소포정보, 주문인·수취인 추가] 단추를 찾지 못했어요. 직접 눌러 주세요")
     raise RuntimeError(f"아래 '수취인정보' 목록에 {name} 줄이 생기지 않았어요. [소포정보, 주문인·수취인 추가] 를 눌러 주세요")
 
 
@@ -941,6 +981,7 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
             notify(f"✅ {tag} 등록{msg}")
             results.append("")
         except Exception as e:
+            log_step(f"❌ 멈춤: {str(e)[:300]}")
             dump_form(page, f"{o.get('name', '')} (문제: {e})")
             notify(f"❌ {tag} 입력 중 문제: {e}")
             results.append(None)
