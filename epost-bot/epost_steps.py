@@ -625,14 +625,35 @@ def fill_one(page, o, default_kg="", receipt=""):
     if not fill_phones(page, o["phone"], "Div01"):  # 주문인 전화번호(+이동통신)
         if not type_phone(page, el(page, CUST_PHONE), o["phone"]):
             raise RuntimeError(f"전화번호가 들어가지 않았어요: {o['phone']}")
-    page.get_by_text("주문인 정보와 동일").first.click()
-    page.wait_for_timeout(600)
+    same_as_orderer(page, o["name"])   # ① '주문인 정보와 동일' 체크 (수취인 칸이 채워짐)
     fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
     clear_inquiry(page)
-    add_contents(page, product_text(o))
-    ensure_receiver_row(page, o)
-    check_list_rows(page)
+    dump_form(page, o.get("name", "") + " (추가 전)")
+    ensure_receiver_row(page, o)       # ② [소포정보, 주문인·수취인 추가] → 아래 왼쪽 목록에 줄
+    add_contents(page, product_text(o))  # ③ 상품명 → [내용물추가] → 아래 오른쪽 목록에 줄
+    try:
+        check_list_rows(page)
+    except RuntimeError:
+        pass  # 체크 칸이 없어도 [등록] 은 됨 (사장님 화면 2026-12-18)
     dump_form(page, o.get("name", ""))
+
+
+def same_as_orderer(page, name):
+    """'주문인 정보와 동일' 이 켜져 수취인 이름이 주문인과 같아지게 합니다 (이미 켜져 있으면 끄지 않음)."""
+    def recv():
+        try:
+            return (el(page, RECV_NAME).input_value(timeout=2000) or "").strip()
+        except Exception:
+            return ""
+    for attempt in range(2):
+        if recv() == name.strip():
+            return True
+        page.get_by_text("주문인 정보와 동일").first.click()
+        page.wait_for_timeout(700)
+    if recv() == name.strip():
+        return True
+    type_into(page, RECV_NAME, name)  # 마지막 방법: 수취인 이름을 직접
+    return False
 
 
 def add_contents(page, text):
@@ -766,8 +787,48 @@ MAIN_ALL = "_form_div_contents_div_work_grdMain_head_gridrow_-1_cell_-1_0GridCel
 PRINT_WORDS = ("라벨인쇄", "라벨 인쇄", "운송장출력", "라벨출력")
 
 
-def select_all_and_print(page, notify, confirm=True):
-    """등록된 목록을 모두 선택하고 라벨 인쇄로 넘어갑니다."""
+def close_form(page):
+    """등록이 다 끝나면 개별등록 창을 닫습니다 (등록한 건은 이미 저장돼 있음)."""
+    try:
+        win = page.locator('[id*="safaf001k06_form"]')
+        b = win.get_by_text("취소", exact=True)
+        for k in range(b.count()):
+            if b.nth(k).is_visible():
+                b.nth(k).click(timeout=3000)
+                page.wait_for_timeout(1200)
+                break
+    except Exception:
+        pass
+
+
+def refresh_list(page, receipt=""):
+    """신청정보등록 목록: 주문접수처를 맞추고 [조회] 를 눌러 방금 등록한 건이 보이게 합니다."""
+    try:
+        ids = page.evaluate("""() => [...document.querySelectorAll('input[id$="cbbReceiptLoc_comboedit_input"]')]
+            .filter(e => !e.id.includes('safaf001k06'))
+            .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+            .map(e => e.id)""")
+        if receipt and ids:
+            set_combo(page, ids[0][:-len("_comboedit_input")], receipt)
+    except Exception:
+        pass
+    try:
+        btns = page.get_by_text("조회", exact=True)
+        for k in range(btns.count()):
+            b = btns.nth(k)
+            if b.is_visible() and "safaf001k06" not in (b.evaluate("e => (e.closest('[id]')||{}).id || ''") or ""):
+                b.click(timeout=5000)
+                page.wait_for_timeout(2500)
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def select_all_and_print(page, notify, confirm=True, receipt=""):
+    """등록된 목록을 [조회] 로 새로 불러 모두 선택하고 [라벨인쇄] 를 누릅니다."""
+    close_form(page)
+    refresh_list(page, receipt)  # 새로 불러오면 체크가 모두 꺼진 상태 → 한 번 눌러 전체 선택
     try:
         el(page, MAIN_ALL).click(timeout=8000)
     except Exception:
@@ -810,7 +871,7 @@ def register_all(page, orders, sender, notify, confirm=True):
     results = _register_each(page, orders, notify, confirm, (sender or {}).get("weight_kg", ""),
                              (sender or {}).get("receipt", ""))
     if any(r is not None for r in results):
-        select_all_and_print(page, notify, confirm)
+        select_all_and_print(page, notify, confirm, (sender or {}).get("receipt", ""))
     return results
 
 
