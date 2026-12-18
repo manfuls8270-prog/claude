@@ -225,8 +225,26 @@ def parse_one(text, products=()):
         if left and len(left) <= 60:
             order["memo"] = left
 
-    order["address"] = re.sub(r"\s+", " ", order["address"]).strip()
+    order["address"] = space_address(re.sub(r"\s+", " ", order["address"]).strip())
     return order
+
+
+PROV = r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)(?:특별시|광역시|특별자치시|특별자치도|도)?"
+GLUED = re.compile(r"^(?P<p>" + PROV + r")?(?P<c>[가-힣]{1,4}(?:시|군))?(?P<g>[가-힣]{1,4}(?:구|읍|면))?"
+                   r"(?P<r>[가-힣0-9.·]{1,12}?(?:로|길|동|리))(?P<n>\d[\d-]*)?$")
+
+
+def space_address(addr):
+    """'경남밀양시북성로25' 처럼 붙여 쓴 주소를 '경남 밀양시 북성로 25' 로 띄어 씁니다 (우체국 검색이 되도록)."""
+    out = []
+    for w in addr.split():
+        m = GLUED.match(w)
+        parts = [m.group(k) for k in ("p", "c", "g", "r", "n")] if m else []
+        if m and sum(1 for x in parts[:3] if x) >= 1 and len(w) >= 5:
+            out.extend(x for x in parts if x)
+        else:
+            out.append(w)
+    return " ".join(out)
 
 
 def missing(order):
