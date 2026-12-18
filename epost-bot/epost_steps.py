@@ -86,11 +86,50 @@ def type_phone(page, box, phone):
         return False
 
 
+INQ_JS = """(word) => {
+    // '문의처' 글자와 같은 줄(높이)에 있는 입력칸들의 id
+    const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const labels = [...document.querySelectorAll('div, span')].filter(e => vis(e) && (e.innerText || '').trim() === word);
+    const out = [];
+    for (const l of labels) {
+        const a = l.getBoundingClientRect(), cy = (a.top + a.bottom) / 2;
+        for (const i of document.querySelectorAll('input[id*="safaf001k06"]')) {
+            if (!vis(i)) continue;
+            const b = i.getBoundingClientRect();
+            if (Math.abs((b.top + b.bottom) / 2 - cy) < 8 && b.left > a.left) out.push(i.id);
+        }
+    }
+    return out;
+}"""
+
+
+def inquiry_ids(page):
+    try:
+        return set(page.evaluate(INQ_JS, "문의처"))
+    except Exception:
+        return set()
+
+
+def clear_inquiry(page):
+    """'문의처' 칸은 비워 둡니다 (사이트가 전화번호를 자동으로 복사해 넣어도)."""
+    for i in inquiry_ids(page):
+        try:
+            b = page.locator(f'[id="{i}"]')
+            if (b.input_value(timeout=1000) or "").strip() and b.is_editable():
+                b.click()
+                b.press("Control+a")
+                b.press("Delete")
+                b.press("Tab")
+        except Exception:
+            pass
+
+
 def fill_phones(page, phone, who="Div01"):
     """주문인(Div01) 또는 수취인(Div02) 쪽의 전화번호·이동통신 칸에 번호를 넣습니다. 넣은 칸 수를 돌려줌."""
     if not phone:
         return 0
     mobile = _digits(phone).startswith("01")
+    skip = inquiry_ids(page)  # 문의처 칸은 넣지 않음
     n = 0
     sel = f'[id*="safaf001k06_form_{who}_"][id$="_input"]'
     boxes = page.locator(sel)
@@ -99,6 +138,8 @@ def fill_phones(page, phone, who="Div01"):
         try:
             bid = b.get_attribute("id") or ""
         except Exception:
+            continue
+        if bid in skip:
             continue
         name = bid.split("safaf001k06_form_")[-1]
         is_tel = re.search(r"Phone|Tel", name, re.I)
@@ -514,12 +555,26 @@ def fill_weight(page, kg):
     """실중량(kg) 칸에 무게를 넣습니다."""
     if not kg:
         return False
+    want = str(kg).strip()
     try:
         b = el(page, WEIGHT)
-        b.click(timeout=5000)
-        b.fill(str(kg))
-        b.press("Tab")
-        return True
+        for attempt in range(3):
+            b.click(timeout=5000)
+            b.press("Control+a")
+            b.press("Delete")
+            b.press("Backspace")
+            if attempt < 2:
+                b.press_sequentially(want, delay=60)  # 사람이 치듯 한 글자씩
+            else:
+                b.fill(want)
+            b.press("Tab")
+            page.wait_for_timeout(300)
+            got = (b.input_value(timeout=2000) or "").strip()
+            if got.replace(",", "") in (want, want + ".0", want + ".00"):
+                return True
+        raise RuntimeError(f"포장박스 무게가 {want} 로 들어가지 않았어요 (지금 칸: {got})")
+    except RuntimeError:
+        raise
     except Exception:
         return False
 
@@ -573,6 +628,7 @@ def fill_one(page, o, default_kg="", receipt=""):
     page.get_by_text("주문인 정보와 동일").first.click()
     page.wait_for_timeout(600)
     fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
+    clear_inquiry(page)
     add_contents(page, product_text(o))
     ensure_receiver_row(page, o)
     check_list_rows(page)
