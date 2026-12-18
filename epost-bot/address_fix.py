@@ -48,8 +48,29 @@ def _norm(s):
     return re.sub(r"[\s,\-]", "", s)
 
 
+CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+JUNG = "ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ"
+JONG = " ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ"
+
+
+def _jamo(s):
+    """한글을 자모로 풀어 씁니다 (북성료 → ㅂㅜㄱㅅㅓㅇㄹㅛ). 오타 한 글자를 '조금 다름' 으로 보기 위해."""
+    out = []
+    for ch in s:
+        c = ord(ch) - 0xAC00
+        if 0 <= c < 11172:
+            out.append(CHO[c // 588] + JUNG[(c % 588) // 28] + JONG[c % 28].strip())
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
 def _sim(a, b):
-    return difflib.SequenceMatcher(None, _norm(a), _norm(b)).ratio()
+    """두 주소가 얼마나 비슷한지 (0~1). 글자 단위와 자모 단위 중 높은 쪽."""
+    na, nb = _norm(a), _norm(b)
+    syl = difflib.SequenceMatcher(None, na, nb).ratio()
+    jam = difflib.SequenceMatcher(None, _jamo(na), _jamo(nb)).ratio()
+    return max(syl, jam)
 
 
 def split_base(addr):
@@ -104,7 +125,7 @@ def _log(line):
         pass
 
 
-def _candidates(key, base, max_calls=26):
+def _candidates(key, base, max_calls=34):
     """여러 방법으로 검색해서 후보 [(도로명주소, 지번주소, 우편번호)] 를 모읍니다.
     1) 그대로  2) 장소(키워드) 검색  3) 도로 이름을 한 글자씩 줄여 검색
     4) 주변에서 찾은 도로 이름 + 건물번호로 다시 검색  5) 뒤 낱말을 줄여 검색"""
@@ -146,6 +167,12 @@ def _candidates(key, base, max_calls=26):
     ask("address", base, analyze_type="similar", size=10)
     if not good():
         ask("keyword", base, size=10)
+    # 도·시 이름을 잘못 썼을 수 있으니 (경북 밀양시 → 경남) 앞 낱말을 빼고 '시·군 + 도로 + 번호', '도로 + 번호' 로도
+    if not good() and road_w and num:
+        for k in range(1, len(area) + 1):
+            ask("address", " ".join(area[k:] + [road_w, num]).strip(), analyze_type="similar", size=10)
+            if good():
+                break
     # 도로 이름에 숫자·점이 있으면 다른 표기로도 검색 (3.1만세로 → 삼일만세로 등)
     if not good():
         for v in road_variants(road_w):
@@ -178,6 +205,30 @@ def _candidates(key, base, max_calls=26):
                     ask("address", f"{st} {num}", size=5)
             if good():
                 break
+    # '북성 25' 처럼 로·길을 빠뜨렸으면 붙여서
+    if not good() and road_w and not re.search(r"(로|길|동|리|가)$", road_w) and num:
+        for suf in ("로", "길"):
+            ask("address", " ".join(area + [road_w + suf, num]).strip(), analyze_type="similar", size=10)
+            if good():
+                break
+    # 같은 동네(읍·면·동/시·군·구)의 실제 도로 이름들을 모아 오타 난 도로 이름과 자모까지 견줘 가장 비슷한 것으로
+    if not good() and road_w and num:
+        roads = {}
+        for k in range(len(area), 0, -1):
+            here = " ".join(area[:k])
+            for q in (f"{here} {road_w[:1]}", f"{here} {re.sub(r'[0-9.·]+', '', road_w)[-2:]}", here):
+                ask("keyword", q.strip(), size=15)
+            for r, j, z in list(out):
+                st = _street(r)
+                if st:
+                    roads[st] = _sim(road_w, st.split()[-1])
+            if roads and max(roads.values()) >= 0.6:
+                break
+        for st, sc in sorted(roads.items(), key=lambda x: -x[1])[:3]:
+            if sc >= 0.55:
+                ask("address", f"{st} {num}", size=5)
+                if good():
+                    break
     # 그래도 같은 번호가 없으면, 찾은 비슷한 도로에서 번호가 가장 가까운 건물 주소를 모아 둠
     if not good() and num:
         roads = []
@@ -319,8 +370,8 @@ def check(order, key):
         cn = _norm(c).replace(" ", "")
         if cn == nb or cn.endswith(nb):
             return True
-        cw = set(re.sub(r"\(.*?\)", "", c).split())
-        return all(w in cw or _norm(w) in cn for w in base.split()) and _num(c) == num
+        cw = {_norm(x) for x in re.sub(r"\(.*?\)", "", c).split()}
+        return all(_norm(w) in cw for w in base.split()) and _num(c) == num  # 낱말 단위로 같아야 함 ('북성' ≠ '북성로')
     changed = not any(same_addr(c) for c in (road, jibun))
     order["addr_ok"] = True
     if zipc:
