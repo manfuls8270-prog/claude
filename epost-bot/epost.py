@@ -13,6 +13,25 @@ PROFILE = HERE / "browser_profile"
 SITE = "https://biz.epost.go.kr/ui/index.jsp"
 
 
+# 우체국 라벨 인쇄는 이 컴퓨터에 설치된 인쇄 프로그램과 '내 컴퓨터 안(localhost)' 통신으로 연결됩니다.
+# 새 크롬은 사이트가 내 컴퓨터 프로그램에 말을 거는 것을 막거나 허락을 묻는데, 자동 창에서는 그 허락이
+# 거절되어 '인쇄 프로그램을 설치하라' 는 안내가 뜹니다. 그 막음을 풀고 허락을 미리 줍니다.
+LOCAL_PRINT_ARGS = [
+    "--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,"
+    "PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults",
+]
+EPOST_ORIGINS = ("https://biz.epost.go.kr", "https://ship.epost.go.kr", "https://www.epost.go.kr")
+
+
+def allow_local_print(ctx):
+    for origin in EPOST_ORIGINS:
+        for perm in ("local-network-access",):
+            try:
+                ctx.grant_permissions([perm], origin=origin)
+            except Exception:
+                pass
+
+
 class Epost:
     def __init__(self, url, show_browser=True, user_id="", password="", auto_login=False, confirm=True):
         # 예전 설정(ship.epost.go.kr)이면 실제 사이트 주소로 바꿉니다
@@ -45,8 +64,12 @@ class Epost:
                 headless=not self.show,
                 accept_downloads=True,
                 no_viewport=True,
-                args=["--start-maximized"],
+                args=["--start-maximized"] + LOCAL_PRINT_ARGS,
+                # 확장 프로그램을 끄지 않음 (우체국 라벨 인쇄가 설치된 프로그램·확장과 통신할 수 있게)
+                ignore_default_args=["--disable-extensions",
+                                     "--disable-component-extensions-with-background-pages"],
             )
+            allow_local_print(self._ctx)
         pages = [p for p in self._ctx.pages if not p.is_closed()]
         pg = pages[0] if pages else self._ctx.new_page()
         if "epost.go.kr" not in (pg.url or ""):
