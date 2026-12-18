@@ -568,20 +568,42 @@ def fill_one(page, o, default_kg="", receipt=""):
     page.get_by_text("주문인 정보와 동일").first.click()
     page.wait_for_timeout(600)
     fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
-    type_into(page, PRODUCT, product_text(o))
-    page.get_by_text("내용물추가").first.click()
-    page.wait_for_timeout(800)
+    add_contents(page, product_text(o))
     ensure_receiver_row(page, o)
     dump_form(page, o.get("name", ""))
 
 
-def grid_texts(page):
+def add_contents(page, text):
+    """상품명을 넣고 [내용물추가] 를 눌러, 아래 오른쪽 '내용물정보' 목록에 줄이 생기게 합니다 (녹화: 상품명 Enter → 내용물추가)."""
+    for attempt in range(3):
+        box = el(page, PRODUCT)
+        box.wait_for(state="visible", timeout=WAIT)
+        box.click()
+        box.press("Control+a")
+        box.press("Delete")
+        box.press_sequentially(str(text), delay=30)
+        box.press("Enter")
+        page.wait_for_timeout(400)
+        btns = page.get_by_text("내용물추가", exact=True)
+        for k in range(btns.count()):
+            if btns.nth(k).is_visible():
+                btns.nth(k).click(timeout=5000)
+                break
+        else:
+            page.get_by_text("내용물추가").first.click(timeout=5000)
+        page.wait_for_timeout(1000)
+        if any(text.split()[-1] in t for t in grid_texts(page, "grdMultiAddCont")):
+            return True
+    raise RuntimeError(f"아래 오른쪽 '내용물정보' 목록에 '{text}' 줄이 생기지 않았어요. [내용물추가] 를 눌러 주세요")
+
+
+def grid_texts(page, grid="safaf001k06_form_grd"):
     """개별등록 아래 목록(수취인정보·내용물정보)에 보이는 줄들의 글자."""
     try:
-        return page.evaluate("""() => [...document.querySelectorAll('[id*="safaf001k06_form_grd"][id*="_body_gridrow_"]')]
+        return page.evaluate("""(g) => [...document.querySelectorAll('[id*="' + g + '"][id*="_body_gridrow_"]')]
             .filter(e => /_body_gridrow_\\d+$/.test(e.id) || /_body_gridrow_\\d+_cell_/.test(e.id))
             .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
-            .map(e => e.innerText || '')""")
+            .map(e => e.innerText || '')""", grid)
     except Exception:
         return []
 

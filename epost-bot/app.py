@@ -565,6 +565,11 @@ class App:
         bot = tk.Frame(root, bg=BG)
         self.go_btn = ttk.Button(bot, text="우체국 등록 시작   →", style="Big.Accent.TButton", command=self.print_waiting)
         self.go_btn.pack(side="left")
+        # [등록]·[라벨인쇄] 를 프로그램이 직접 누를지 (config.ini [epost] confirm_before_register)
+        self.auto_var = tk.BooleanVar(value=not self.cfg["confirm"])
+        tk.Checkbutton(bot, text="[등록]·[라벨인쇄] 자동으로 누르기", variable=self.auto_var, command=self.set_auto,
+                       bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
+                       bd=0, highlightthickness=0).pack(side="left", padx=(14, 0))
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         ttk.Button(bot, text="우체국 로그인", style="Ghost.TButton", command=self.login_window).pack(side="right", padx=(0, 8))
         ttk.Button(bot, text="옵시디언", style="Ghost.TButton", command=self.obsidian_window).pack(side="right", padx=(0, 8))
@@ -891,6 +896,20 @@ class App:
                     self.ui_q.put(("rechecked", [f"예전 주문 {len(lst)}건의 주소를 다시 읽었어요."] + notes))
                 threading.Thread(target=work, daemon=True).start()
         return len(fixed)
+
+    def set_auto(self):
+        auto = bool(self.auto_var.get())
+        try:
+            set_config("epost", {"confirm_before_register": "no" if auto else "yes"})
+        except Exception as e:
+            messagebox.showerror("설정", f"설정을 저장하지 못했어요: {e}")
+            return
+        self.cfg["confirm"] = not auto
+        ep = getattr(self.worker, "ep", None)
+        if ep is not None:
+            ep.confirm = not auto
+        self.say("이제 [등록]·[라벨인쇄] 를 프로그램이 자동으로 눌러요." if auto
+                 else "이제 입력까지만 하고, [등록]·[라벨인쇄] 는 직접 누르시면 돼요.")
 
     def weight_menu(self):
         """체크한(또는 고른) 주문들의 중량을 한 번에 정합니다."""
