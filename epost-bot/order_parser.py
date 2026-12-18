@@ -233,6 +233,10 @@ PROV = r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강�
 GLUED = re.compile(r"^(?P<p>" + PROV + r")?(?P<c>[가-힣]{1,4}(?:시|군))?(?P<g>[가-힣]{1,4}(?:구|읍|면))?"
                    r"(?P<r>[가-힣0-9.·]{1,12}?(?:로|길|동|리))(?P<n>\d[\d-]*)?$")
 
+# 도로 이름 끝 글자까지 틀린 경우 ('북성료25') — 시·도나 시·군이 앞에 있고 번호가 붙어 있을 때만
+GLUED2 = re.compile(r"^(?P<p>" + PROV + r")?(?P<c>[가-힣]{1,4}(?:시|군))?(?P<g>[가-힣]{1,4}(?:구|읍|면))?"
+                    r"(?P<r>[가-힣][가-힣0-9]{1,11}?)(?P<n>\d[\d-]*)$")
+
 
 def space_address(addr):
     """'경남밀양시북성로25' 처럼 붙여 쓴 주소를 '경남 밀양시 북성로 25' 로 띄어 씁니다 (우체국 검색이 되도록)."""
@@ -243,6 +247,10 @@ def space_address(addr):
         road_num = m and m.group("n") and re.search(r"(로|길)$", m.group("r") or "")  # '장터1길17-12' → '장터1길 17-12'
         if m and (sum(1 for x in parts[:3] if x) >= 1 or road_num) and len(w) >= 4:
             out.extend(x for x in parts if x)
+            continue
+        m = GLUED2.match(w)
+        if m and (m.group("p") or m.group("c")) and len(w) >= 5:
+            out.extend(x for x in (m.group(k) for k in ("p", "c", "g", "r", "n")) if x)
         else:
             out.append(w)
     return " ".join(out)

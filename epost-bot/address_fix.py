@@ -120,6 +120,52 @@ def _area_of(a):
     return " ".join(w[:-1])
 
 
+# 사람이 자주 틀리는 자모 (모음·받침·비슷한 자음)
+_V = ["ㅏㅑ", "ㅓㅕ", "ㅗㅛ", "ㅜㅠ", "ㅐㅔㅒㅖ", "ㅚㅙㅞ", "ㅡㅢ", "ㅣㅟ"]
+_C = ["ㄱㄲㅋ", "ㄷㄸㅌ", "ㅂㅃㅍ", "ㅅㅆ", "ㅈㅉㅊ", "ㄴㅇㅁ", "ㄹㄴ"]
+_F = ["ㄴㅇㅁ", "ㄱㅋㄲ", "ㄷㅅㅆㅈㅊㅌㅎ", "ㅂㅍ", "ㄹ"]
+SUFFIX_FIX = {"료": "로", "뢰": "로", "러": "로", "루": "로", "르": "로", "노": "로", "ㄹ": "로",
+              "김": "길", "긴": "길", "깃": "길", "킬": "길", "기": "길", "걸": "길", "릴": "길"}
+
+
+def _compose(c, v, f):
+    return chr(0xAC00 + CHO.index(c) * 588 + JUNG.index(v) * 28 + (JONG.index(f) if f else 0))
+
+
+def _alts(ch, groups):
+    return [x for g in groups if ch in g for x in g if x != ch]
+
+
+def typo_variants(word, limit=12):
+    """오타를 고친 후보 글자들. 끝 글자(로·길) 오타 먼저, 그다음 한 글자씩 모음·받침·자음을 바꿔 봄.
+    예) 북성료 → 북성로, 잔터1길 → 장터1길, 밀앙시 → 밀양시"""
+    out = []
+    if word and word[-1] in SUFFIX_FIX:
+        out.append(word[:-1] + SUFFIX_FIX[word[-1]])
+    keep_end = 1 if re.search(r"(로|길|시|군|구|읍|면|동|리)$", word or "") else 0
+    parts = []
+    for i, ch in enumerate(word or ""):
+        k = ord(ch) - 0xAC00
+        if i >= len(word) - keep_end or not (0 <= k < 11172):
+            continue
+        parts.append((i, CHO[k // 588], JUNG[(k % 588) // 28], JONG[k % 28].strip()))
+    # 모음 → 받침 → 첫 자음 순서로, 모든 글자에 대해 (사람이 가장 자주 틀리는 순서)
+    for i, c, v, f in parts:
+        for v2 in _alts(v, _V):
+            out.append(word[:i] + _compose(c, v2, f) + word[i + 1:])
+    for i, c, v, f in parts:
+        for f2 in _alts(f, _F) + ([""] if f else ["ㅇ", "ㄴ"]):
+            out.append(word[:i] + _compose(c, v, f2) + word[i + 1:])
+    for i, c, v, f in parts:
+        for c2 in _alts(c, _C):
+            out.append(word[:i] + _compose(c2, v, f) + word[i + 1:])
+    seen = []
+    for w in out:
+        if w != word and w not in seen:
+            seen.append(w)
+    return seen[:limit]
+
+
 def addr_sim(a, b):
     """두 주소의 비슷한 정도: 도로 이름끼리(0.65) + 동네 이름끼리(0.35) 따로 견줌.
     (동네가 같다고 다른 도로를 비슷하다고 보지 않도록)"""
@@ -155,7 +201,7 @@ def building_name(detail):
     return ""
 
 
-def _candidates(key, base, max_calls=34, detail=""):
+def _candidates(key, base, max_calls=60, detail=""):
     """여러 방법으로 검색해서 후보 [(도로명주소, 지번주소, 우편번호)] 를 모읍니다.
     1) 그대로  2) 장소(키워드) 검색  3) 도로 이름을 한 글자씩 줄여 검색
     4) 주변에서 찾은 도로 이름 + 건물번호로 다시 검색  5) 뒤 낱말을 줄여 검색"""
@@ -203,8 +249,10 @@ def _candidates(key, base, max_calls=34, detail=""):
         for t in reversed(towns):
             before = len(out)
             ask("keyword", f"{t} {bld}", size=10)
+            town = re.sub(r"(시|군|구|읍|면|동)$", "", t)
             for r, j, z in out[before:]:
-                by_building.add(r)
+                if town and town in r + " " + j:  # 같은 동네의 그 건물만
+                    by_building.add(r)
             if len(out) > before:
                 break
     if not good():
@@ -222,6 +270,23 @@ def _candidates(key, base, max_calls=34, detail=""):
             if good():
                 break
             ask("keyword", " ".join(area + [v]).strip(), size=15)
+            if good():
+                break
+    # 오타 고친 도로 이름으로 (북성료 → 북성로, 잔터1길 → 장터1길) — 받침·모음·비슷한 자음 한 글자씩
+    if not good() and road_w and num:
+        for v in typo_variants(road_w, 14):
+            ask("address", " ".join(area + [v, num]).strip(), size=5)
+            if good():
+                break
+    # 동네 이름 오타 (밀앙시 → 밀양시)
+    if not good() and road_w and num:
+        for i, w in enumerate(area):
+            for v in typo_variants(w, 10):
+                fixed_road = [road_w] + typo_variants(road_w, 2)
+                for rw in fixed_road[:2]:
+                    ask("address", " ".join(area[:i] + [v] + area[i + 1:] + [rw, num]).strip(), size=5)
+                if good():
+                    break
             if good():
                 break
     # 도로 이름을 뒤에서 한 글자씩 줄여 검색 (동대고로 → 동대고 → 동대)
@@ -332,6 +397,18 @@ def _candidates(key, base, max_calls=34, detail=""):
     return fixed
 
 
+def tidy(addr):
+    """사람이 잘못 찍은 점·기호를 정리. 예) '. 경남, 밀양시..북성로.25' → '경남 밀양시 북성로 25'
+    (3.1만세로 처럼 숫자 사이 점, 17-12 의 '-' 는 그대로)"""
+    a = addr or ""
+    a = re.sub(r"^\s*(주소|받는\s*곳|배송지)\s*[:：]?\s*", "", a)
+    a = re.sub(r"(?<!\d)[.。·,，~`'\"]+|[.。·,，~`'\"]+(?!\d)", " ", a)
+    a = re.sub(r"\s*-\s*(?=\d)", "-", a)          # '17 - 12' → '17-12'
+    a = re.sub(r"(로|길)\s*(\d+)\s*번\s*길", r"\1\2번길", a)
+    a = re.sub(r"[()\[\]{}<>]", " ", a)
+    return re.sub(r"\s+", " ", a).strip()
+
+
 def check(order, key):
     """주문 1건의 주소를 확인합니다. 결과 설명(문자열)을 돌려주고, order 를 고칩니다.
 
@@ -341,7 +418,7 @@ def check(order, key):
         return ""
     try:  # '장터1길17-12', '경남밀양시북성로25' 처럼 붙여 쓴 주소는 띄어 씀
         import order_parser
-        order["address"] = order_parser.space_address(order["address"])
+        order["address"] = order_parser.space_address(tidy(order["address"]))
     except Exception:
         pass
     order.pop("addr_guess", None)
@@ -374,8 +451,8 @@ def check(order, key):
         for c in (r, j):
             same = 1 if (num and _num(c) == num) else 0
             best = max(best, same + addr_sim(base, c))
-        if r in by_bld:
-            best += 0.6 if _sim(_road_of(base), _road_of(r)) >= 0.5 or (num and _num(r) == num) else 0.3
+        if r in by_bld and (_sim(_road_of(base), _road_of(r)) >= 0.6 or (num and _num(r) == num)):
+            best += 0.6  # 같은 이름의 다른 가게(다른 도로·번호)는 더 믿지 않음
         return best
     nv = _numval(base)
 
