@@ -338,8 +338,9 @@ def fill_address(page, address, alts=(), jibun=""):
         raise RuntimeError(f"주소가 제대로 들어가지 않았어요: {base}")
 
 
-def click_result(page, query):
-    """검색 결과 목록에서 주소 줄을 누릅니다 (도로명+건물번호가 들어 있는 줄)."""
+def click_result(page, query, hints=""):
+    """검색 결과 목록에서 주소 줄을 누릅니다 (도로명+건물번호가 들어 있는 줄).
+    같은 도로명이 여러 도시에 있으면(예: 북성로 25 → 밀양·창원·경주) 주문 주소의 시·군·구·동이 든 줄을 고릅니다."""
     win = page.locator('[id*="retrieveCustInfoZipcd_form"]').first
     words = query.split()
     road = next((w for w in words if re.search(r"(로|길)$", w) or re.search(r"(로|길)\d", w)), "")
@@ -352,15 +353,27 @@ def click_result(page, query):
         num = next((w for w in words[words.index(road) + 1:] if re.match(r"\d", w)), "") if road in words else ""
     if road:
         pat = re.escape(road) + (r"\s*" + re.escape(num) + r"(?![\d-])" if num else "")
+        # 주문 주소에서 지역 낱말(밀양시, 내이동 …): 시·군·구·읍·면·동·리, '밀양' 처럼 끝 글자 뺀 것도
+        region = []
+        for w in (hints or "").split():
+            if re.fullmatch(r"[가-힣]{2,6}(시|군|구|읍|면|동|리)", w) and w not in region:
+                region.append(w)
         try:
             hit = page.locator('[id*="retrieveCustInfoZipcd_form"]').get_by_text(re.compile(pat))
-            for k in range(min(hit.count(), 8)):
+            rows = []
+            for k in range(min(hit.count(), 20)):
                 h = hit.nth(k)
                 tag = h.evaluate("e => e.tagName").lower()
-                if tag not in ("input", "textarea") and h.is_visible():
-                    h.click(timeout=3000)
-                    page.wait_for_timeout(500)
-                    return True
+                if tag in ("input", "textarea") or not h.is_visible():
+                    continue
+                txt = h.inner_text(timeout=1000)
+                score = sum(2 if r in txt else (1 if r[:-1] in txt else 0) for r in region)
+                rows.append((score, k, h))
+            if rows:
+                rows.sort(key=lambda x: (-x[0], x[1]))
+                rows[0][2].click(timeout=3000)
+                page.wait_for_timeout(500)
+                return True
         except Exception:
             pass
     try:  # 못 찾으면 녹화 때 누른 자리
@@ -424,21 +437,32 @@ def fill_address_popup(page, bases, detail, jibun=""):
     if not found:
         raise RuntimeError(f"주소를 찾지 못했어요: {bases[0]}")
     base, query = found
-    click_result(page, query)  # 검색된 주소 줄을 누름
+    click_result(page, query, " ".join([base, jibun or ""]))  # 검색된 주소 줄을 누름
     d = el(page, ZIP_DETAIL)
     d.dblclick()
     d.fill(detail_text(_value(d), detail, " ".join([base, jibun or "", query])))
-    d.press("Enter")
-    page.wait_for_timeout(800)
-    # 우편번호검색 창이 아직 떠 있으면 '확인/적용/선택' 버튼을 찾아 누릅니다
-    if visible(page, ZIP_DETAIL):
-        win = page.locator(f'[id*="retrieveCustInfoZipcd_form"]')
-        for word in ("확인", "적용", "선택", "입력"):
+    page.wait_for_timeout(300)
+    # 우편번호검색 창 아래 [완료] 를 눌러 주소를 확정 (실제 화면 2026-12-18 캡처)
+    win = page.locator('[id*="retrieveCustInfoZipcd_form"]')
+    for word in ("완료", "확인", "적용", "선택"):
+        try:
             b = win.get_by_text(word, exact=True)
-            if b.count():
-                b.first.click()
-                break
-        page.wait_for_timeout(800)
+            for k in range(b.count()):
+                if b.nth(k).is_visible():
+                    b.nth(k).click(timeout=3000)
+                    break
+            else:
+                continue
+            break
+        except Exception:
+            continue
+    page.wait_for_timeout(1000)
+    if visible(page, ZIP_DETAIL):  # 그래도 창이 남아 있으면 Enter
+        try:
+            d.press("Enter")
+            page.wait_for_timeout(800)
+        except Exception:
+            pass
     return base, query
 
 
@@ -466,6 +490,25 @@ def product_text(o):
     return " ".join(codes + [item]).strip()
 
 
+def dump_form(page, title=""):
+    """개별등록 화면의 모든 입력칸 이름과 값을 '입력점검.txt' 에 적습니다 (안 들어간 칸을 찾기 위해)."""
+    try:
+        rows = page.evaluate("""() => [...document.querySelectorAll('input, textarea')]
+            .filter(e => (e.id || '').includes('safaf001k06'))
+            .map(e => {
+              const r = e.getBoundingClientRect();
+              return [e.id.split('safaf001k06_')[1] || e.id, e.value || '', (r.width > 0 && r.height > 0) ? '보임' : '숨김'];
+            })""")
+        from pathlib import Path
+        p = Path(__file__).resolve().parent / "입력점검.txt"
+        old = p.read_text(encoding="utf-8") if p.exists() else ""
+        text = f"===== {time.strftime('%Y-%m-%d %H:%M:%S')} {title} =====\n" + "\n".join(
+            f"{n:<60} [{v}] {vis}" for n, v, vis in rows if vis == "보임" or v) + "\n"
+        p.write_text((old + text)[-60000:], encoding="utf-8")
+    except Exception:
+        pass
+
+
 def fill_one(page, o, default_kg=""):
     """주문 1건을 개별등록 화면에 입력합니다 (등록 버튼 전까지). 녹화(2026-12-15) 순서."""
     open_form(page)
@@ -482,6 +525,7 @@ def fill_one(page, o, default_kg=""):
     type_into(page, PRODUCT, product_text(o))
     page.get_by_text("내용물추가").first.click()
     page.wait_for_timeout(800)
+    dump_form(page, o.get("name", ""))
 
 
 def reg_button(page):
@@ -595,6 +639,7 @@ def _register_each(page, orders, notify, confirm, default_kg=""):
             notify(f"✅ {tag} 등록{msg}")
             results.append("")
         except Exception as e:
+            dump_form(page, f"{o.get('name', '')} (문제: {e})")
             notify(f"❌ {tag} 입력 중 문제: {e}")
             results.append(None)
             try:
