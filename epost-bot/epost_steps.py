@@ -645,15 +645,58 @@ def same_as_orderer(page, name):
             return (el(page, RECV_NAME).input_value(timeout=2000) or "").strip()
         except Exception:
             return ""
+    box = page.get_by_text("주문인 정보와 동일").first
+    # 이미 체크돼 보여도 사이트가 내용을 옮기도록 끄고 다시 켬 (두 번 누르기, 사장님 확인 2026-12-18)
+    box.click()
+    page.wait_for_timeout(600)
+    box.click()
+    page.wait_for_timeout(800)
     for attempt in range(2):
         if recv() == name.strip():
             return True
-        page.get_by_text("주문인 정보와 동일").first.click()
-        page.wait_for_timeout(700)
+        box.click()
+        page.wait_for_timeout(800)
     if recv() == name.strip():
         return True
     type_into(page, RECV_NAME, name)  # 마지막 방법: 수취인 이름을 직접
     return False
+
+
+def product_search_open(page):
+    try:
+        t = page.get_by_text(re.compile("정보 조회를 마치셨으면"))
+        return any(t.nth(k).is_visible() for k in range(t.count()))
+    except Exception:
+        return False
+
+
+def close_product_search(page):
+    """'상품검색'·'상품등록' 창이 열렸으면 닫습니다 (필요 없는 창)."""
+    for _ in range(4):
+        if not product_search_open(page):
+            return True
+        # 맨 위 창의 오른쪽 위 X 또는 창 안의 [취소] — 화면에서 가장 위(나중에 뜬) 창부터
+        try:
+            closed = page.evaluate("""() => {
+                const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+                const title = [...document.querySelectorAll('div, span')].filter(e => vis(e) &&
+                    ['상품등록', '상품검색'].includes((e.innerText || '').trim()));
+                if (!title.length) return false;
+                const t = title[title.length - 1].getBoundingClientRect();
+                // 제목과 같은 줄 오른쪽 끝의 닫기(X) 단추
+                const xs = [...document.querySelectorAll('[id*="btnClose"], [id*="Close"], [id*="close"]')].filter(e => vis(e))
+                    .filter(e => { const r = e.getBoundingClientRect(); return Math.abs((r.top + r.bottom) / 2 - (t.top + t.bottom) / 2) < 20 && r.left > t.left; });
+                if (xs.length) { xs[xs.length - 1].click(); return true; }
+                return false;
+            }""")
+        except Exception:
+            closed = False
+        if not closed:
+            page.keyboard.press("Escape")
+        page.wait_for_timeout(600)
+    if product_search_open(page):
+        raise RuntimeError("'상품검색' 창이 열려 멈췄어요. 그 창의 [취소] 를 눌러 닫아 주세요")
+    return True
 
 
 def add_contents(page, text):
@@ -665,8 +708,9 @@ def add_contents(page, text):
         box.press("Control+a")
         box.press("Delete")
         box.press_sequentially(str(text), delay=30)
-        box.press("Enter")
+        box.press("Tab")  # Enter 를 누르면 '상품검색' 창이 열려 막힘 → Tab 으로 확정
         page.wait_for_timeout(400)
+        close_product_search(page)
         btns = page.get_by_text("내용물추가", exact=True)
         for k in range(btns.count()):
             if btns.nth(k).is_visible():
