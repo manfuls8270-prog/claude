@@ -101,6 +101,8 @@ def load_config():
             "receipt": g("epost", "receipt_loc", "오지안"),
         },
         "products": [x.strip() for x in g("order", "products").split(",") if x.strip()],
+        # 중량 고르기 단추에 보일 무게들 (config.ini [order] weights = 3,5,10,15,20,25,30)
+        "weights": [x.strip() for x in g("order", "weights", "3,5,10,15,20,25,30").split(",") if x.strip()],
         "default_item": g("order", "default_item"),
         "url": g("epost", "url", "https://ship.epost.go.kr/ui/index.jsp"),
         "show_browser": g("epost", "show_browser", "yes").lower() != "no",
@@ -515,6 +517,8 @@ class App:
         th.pack(fill="x", padx=24, pady=(20, 12))
         tk.Label(th, text="주문 목록", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(side="left")
         tk.Label(th, text="   ☐ 눌러 체크 · 두 번 눌러 고치기 · Delete 로 지우기", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="left", pady=(3, 0))
+        self.kg_btn = ttk.Button(th, text="중량 ▾", style="Small.TButton", command=self.weight_menu)
+        self.kg_btn.pack(side="right", padx=(6, 0))
         for txt, cmd in (("완료 정리", self.clear_done), ("다시 대기로", self.reset_selected),
                          ("삭제", self.delete_selected), ("고치기", self.edit_selected)):
             ttk.Button(th, text=txt, style="Small.TButton", command=cmd).pack(side="right", padx=(6, 0))
@@ -888,6 +892,28 @@ class App:
                 threading.Thread(target=work, daemon=True).start()
         return len(fixed)
 
+    def weight_menu(self):
+        """체크한(또는 고른) 주문들의 중량을 한 번에 정합니다."""
+        sel = self.selected()
+        m = tk.Menu(self.root, tearoff=0, font=(FONT[0], 11))
+        if not sel:
+            m.add_command(label="먼저 주문을 체크하거나 골라 주세요", state="disabled")
+        else:
+            m.add_command(label=f"{len(sel)}건 중량 정하기", state="disabled")
+            m.add_separator()
+            for w in self.cfg.get("weights") or []:
+                m.add_command(label=f"{w} kg", command=lambda w=w: self.set_weight(sel, w))
+            m.add_separator()
+            m.add_command(label="기본값으로 (비우기)", command=lambda: self.set_weight(sel, ""))
+        b = self.kg_btn
+        m.tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+
+    def set_weight(self, orders, w):
+        for o in orders:
+            o["weight"] = w
+        self.save_orders()
+        self.refresh()
+
     def selected(self):
         """체크한 주문이 있으면 그것들, 없으면 표에서 고른(파랗게 칠한) 줄."""
         ids = self.checked or set(self.tree.selection())
@@ -957,6 +983,22 @@ class App:
         ents = {}
         for r, k in enumerate(EDITABLE):
             tk.Label(win, text=LABEL[k], bg=CARD, fg=MUTE).grid(row=r, column=0, sticky="e", padx=8, pady=5)
+            if k == "weight":  # 중량: 칸 + 눌러서 고르는 단추들
+                fr = tk.Frame(win, bg=CARD)
+                fr.grid(row=r, column=1, sticky="w", padx=8, pady=4)
+                e = ttk.Entry(fr, width=8)
+                e.insert(0, o.get(k, ""))
+                e.pack(side="left")
+                tk.Label(fr, text="kg  ", bg=CARD, fg=MUTE).pack(side="left")
+
+                def put(w, e=e):
+                    e.delete(0, "end")
+                    e.insert(0, w)
+                for w in self.cfg.get("weights") or []:
+                    ttk.Button(fr, text=f"{w}", width=4, style="Small.TButton",
+                               command=lambda w=w: put(w)).pack(side="left", padx=(0, 4))
+                ents[k] = e
+                continue
             e = ttk.Entry(win, width=60)
             e.insert(0, o.get(k, ""))
             e.grid(row=r, column=1, padx=8, pady=4)
