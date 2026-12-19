@@ -35,9 +35,9 @@ SAVE_DIR = HERE / "저장된주문"
 FONT = ("맑은 고딕", 11) if sys.platform == "win32" else ("TkDefaultFont", 11)
 
 FIELDS = [  # (키, 표 제목, 폭)
-    ("status", "상태", 100), ("name", "받는 분", 80), ("phone", "전화", 130), ("zip", "우편번호", 70),
-    ("address", "주소", 300), ("item", "상품", 110), ("qty", "수량", 45), ("weight", "중량(kg)", 70), ("memo", "메모", 130),
-    ("tracking", "송장번호", 115), ("source", "들어온 곳", 120),
+    ("status", "상태", 82), ("name", "받는 분", 62), ("phone", "전화", 104), ("zip", "우편번호", 58),
+    ("address", "주소", 380), ("item", "상품", 70), ("qty", "수량", 36), ("weight", "중량", 42), ("memo", "메모", 150),
+    ("tracking", "송장번호", 100), ("source", "들어온 곳", 100),
 ]
 EDITABLE = ["name", "phone", "zip", "address", "item", "qty", "weight", "memo"]
 LABEL = dict((k, t) for k, t, _ in FIELDS)
@@ -461,7 +461,8 @@ class App:
             ver = "?"
         root.title(f"송장 자동 출력  (버전 {ver})")
         self.version = ver
-        root.geometry("1320x840")
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        root.geometry(f"{min(1400, sw - 40)}x{min(900, sh - 80)}")
         root.minsize(980, 640)
         root.configure(bg=BG)
         root.option_add("*Font", FONT)
@@ -469,7 +470,7 @@ class App:
 
         # ── 머리 ──
         head = tk.Frame(root, bg=BG)
-        head.pack(fill="x", padx=36, pady=(28, 20))
+        head.pack(fill="x", padx=36, pady=(12, 8))
         self.logo_lbl = tk.Label(head, bg=BG, cursor="hand2")
         self.logo_lbl.pack(side="left", padx=(0, 20))
         self.logo_lbl.bind("<Button-1>", lambda e: self.choose_logo())
@@ -477,7 +478,7 @@ class App:
         self.load_logo()
         left = tk.Frame(head, bg=BG)
         left.pack(side="left")
-        tk.Label(left, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 22, "bold")).pack(anchor="w")
+        tk.Label(left, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 17, "bold")).pack(anchor="w")
         tk.Label(left, text=f"텔레그램 주문을 우체국 계약소포로  ·  버전 {self.version}", bg=BG, fg=MUTE, font=(FONT[0], 11)).pack(anchor="w", pady=(2, 0))
         right = tk.Frame(head, bg=BG)
         right.pack(side="right")
@@ -485,7 +486,7 @@ class App:
         for key, label in (("wait", "출력 대기"), ("done", "완료"), ("all", "전체")):
             box = tk.Frame(right, bg=BG)
             box.pack(side="left", padx=(0, 30))
-            num = tk.Label(box, text="0", bg=BG, fg=ACCENT if key == "wait" else TEXT, font=(FONT[0], 22, "bold"))
+            num = tk.Label(box, text="0", bg=BG, fg=ACCENT if key == "wait" else TEXT, font=(FONT[0], 17, "bold"))
             num.pack(anchor="e")
             tk.Label(box, text=label, bg=BG, fg=MUTE, font=(FONT[0], 9)).pack(anchor="e")
             self.stats[key] = num
@@ -497,27 +498,29 @@ class App:
 
         # ── 붙여넣기 카드 ──
         card = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightcolor=LINE, highlightthickness=1)
-        card.pack(fill="x", padx=36, pady=(20, 0))
-        tk.Label(card, text="주문 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(anchor="w", padx=24, pady=(20, 2))
-        tk.Label(card, text="텔레그램에서 복사한 주문을 붙여넣고 Ctrl+Enter. 여러 건은 빈 줄로 나눠요.",
-                 bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(anchor="w", padx=24)
-        self.paste = tk.Text(card, height=5, wrap="word", font=FONT, undo=True, bg=CARD2, fg=TEXT,
-                             insertbackground=ACCENT, relief="flat", padx=14, pady=12,
+        card.pack(fill="x", padx=36, pady=(10, 0))
+        top = tk.Frame(card, bg=CARD)
+        top.pack(fill="x", padx=16, pady=(8, 0))
+        tk.Label(top, text="주문 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 10, "bold")).pack(side="left")
+        tk.Label(top, text="   붙여넣고 Ctrl+Enter · 여러 건은 빈 줄로 나눠요",
+                 bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
+        row = tk.Frame(card, bg=CARD)
+        row.pack(fill="x", padx=16, pady=(4, 10))
+        self.paste = tk.Text(row, height=2, wrap="word", font=(FONT[0], 10), undo=True, bg=CARD2, fg=TEXT,
+                             insertbackground=ACCENT, relief="flat", padx=8, pady=4,
                              highlightthickness=1, highlightbackground=LINE, highlightcolor=INK,
                              selectbackground=SEL_BG, selectforeground=TEXT)
-        self.paste.pack(fill="x", padx=24, pady=(12, 14))
         self.paste.bind("<Control-Return>", lambda e: (self.read_paste(), "break")[1])
-        row = tk.Frame(card, bg=CARD)
-        row.pack(fill="x", padx=24, pady=(0, 20))
-        ttk.Button(row, text="주문 읽기", style="Ink.TButton", command=self.read_paste).pack(side="left")
         ttk.Button(row, text="비우기", style="Small.TButton",
-                   command=lambda: self.paste.delete("1.0", "end")).pack(side="left", padx=8)
+                   command=lambda: self.paste.delete("1.0", "end")).pack(side="right", padx=(8, 0))
+        ttk.Button(row, text="주문 읽기", style="Ink.TButton", command=self.read_paste).pack(side="right", padx=(8, 0))
+        self.paste.pack(side="left", fill="x", expand=True)
 
         # ── 주문 표 카드 ──
         tcard = tk.Frame(root, bg=CARD, highlightbackground=LINE, highlightcolor=LINE, highlightthickness=1)
-        tcard.pack(fill="both", expand=True, padx=36, pady=16)
+        tcard.pack(fill="both", expand=True, padx=36, pady=10)
         th = tk.Frame(tcard, bg=CARD)
-        th.pack(fill="x", padx=24, pady=(20, 12))
+        th.pack(fill="x", padx=16, pady=(10, 6))
         tk.Label(th, text="주문 목록", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(side="left")
         tk.Label(th, text="   ☐ 눌러 체크 · 두 번 눌러 고치기 · Delete 로 지우기", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="left", pady=(3, 0))
         self.kg_btn = ttk.Button(th, text="중량 ▾", style="Small.TButton", command=self.weight_menu)
@@ -527,7 +530,7 @@ class App:
             ttk.Button(th, text=txt, style="Small.TButton", command=cmd).pack(side="right", padx=(6, 0))
         # 색깔 설명 줄
         lg = tk.Frame(tcard, bg=CARD)
-        lg.pack(fill="x", padx=24, pady=(0, 10))
+        lg.pack(fill="x", padx=16, pady=(0, 6))
         tk.Label(lg, text="색깔 설명", bg=CARD, fg=MUTE, font=(FONT[0], 9, "bold")).pack(side="left", padx=(0, 10))
         for sw_c, fg, txt in ((BAD_SW, BAD_FG, "빨강  확인 필요 (주소 못 찾음·빠진 항목, 등록 안 됨)"),
                               (FIX_SW, FIX_FG, "주황  주소 자동 수정 (맞는지 꼭 확인)"),
@@ -540,7 +543,7 @@ class App:
             sw.pack_propagate(False)
             tk.Label(lg, text=txt, bg=CARD, fg=fg, font=(FONT[0], 9, "bold")).pack(side="left", padx=(0, 16))
         tf = tk.Frame(tcard, bg=CARD)
-        tf.pack(fill="both", expand=True, padx=24, pady=(0, 22))
+        tf.pack(fill="both", expand=True, padx=16, pady=(0, 10))
         self.checked = set()  # 체크한 주문 id
         self.tree = ttk.Treeview(tf, columns=["chk"] + [k for k, _, _ in FIELDS], show="headings", selectmode="extended")
         self.tree.heading("chk", text="☐ 전체", anchor="center", command=self.toggle_all)
@@ -611,10 +614,10 @@ class App:
             pass
         st.configure(".", background=BG, foreground=TEXT, font=FONT)
         st.configure("Treeview", background=CARD, fieldbackground=CARD, foreground=TEXT,
-                     bordercolor=CARD, borderwidth=0, rowheight=38, font=FONT)
+                     bordercolor=CARD, borderwidth=0, rowheight=24, font=(FONT[0], 9))
         st.map("Treeview", background=[("selected", SEL_BG)], foreground=[("selected", SEL_FG)])
         st.configure("Treeview.Heading", background=CARD, foreground=MUTE, relief="flat",
-                     font=(FONT[0], 9, "bold"), padding=(8, 10), borderwidth=0,
+                     font=(FONT[0], 9, "bold"), padding=(6, 4), borderwidth=0,
                      bordercolor=LINE, lightcolor=CARD, darkcolor=LINE)
         st.map("Treeview.Heading", background=[("active", CARD2)])
         st.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
