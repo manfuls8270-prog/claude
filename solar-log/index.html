@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>일사량 기록장</title>
+<meta name="claude:search" content="온실의 하루 누적 일사량과 일출·일몰 시간을 날마다 기록하는 앱. 날짜별로 값을 입력하면 저장되고, 최근 기록을 막대그래프와 표로 보여준다. 낮 길이를 자동으로 계산하고 기록을 CSV로 복사할 수 있다. 스마트팜 환경 일지, 농장 기상 기록장과 비슷하다.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f6f4ec,#121a14);--panel:light-dark(#ffffff,#1b261d);--ink:light-dark(#14200f,#eef2e8);
+--mute:light-dark(#5b6656,#a7b3a2);--line:light-dark(#dcdccf,#2d3b2f);
+--green:light-dark(#1f5d2b,#2f7d3d);--sun:#f2a900;--sunk:light-dark(#c47d00,#f2a900);--red:#c8371e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Noto Sans KR",system-ui,sans-serif;overflow-x:clip}
+.scroll{overflow-x:auto}
+header{background:var(--green);color:#fff;padding:22px 16px 26px}
+header .in,main{max-width:1100px;margin:0 auto}
+h1{margin:0;font-size:clamp(28px,6vw,44px);line-height:1.05;font-weight:800}
+header p{margin:6px 0 0;opacity:.85}
+main{padding:0 16px 40px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-top:-14px}
+@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px}
+h2{font-size:19px;margin:0 0 12px}
+form{display:grid;gap:12px}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+label{display:grid;gap:4px;font-size:14px;color:var(--mute);font-weight:600}
+input{font:inherit;font-size:18px;padding:10px 12px;min-height:48px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);width:100%}
+input:focus-visible,button:focus-visible{outline:3px solid var(--sun);outline-offset:2px}
+button{font:inherit;font-weight:700;min-height:48px;padding:0 18px;border-radius:10px;border:0;cursor:pointer}
+.go{background:var(--sun);color:#231a00;font-size:18px}
+.ghost{background:transparent;border:1px solid var(--line);color:var(--ink);min-height:44px;font-size:15px}
+.hint{font-size:13px;color:var(--mute);margin:0}
+#msg{min-height:1.4em;font-size:15px;font-weight:600}
+.big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:6px}
+.big div{border-top:4px solid var(--sun);padding-top:8px}
+.big b{display:block;font-size:clamp(24px,5vw,34px);line-height:1.1}
+.big span{font-size:13px;color:var(--mute)}
+.day{margin-top:16px;font-size:15px;color:var(--mute)}
+.day strong{color:var(--ink)}
+.bars{display:grid;gap:5px;margin-top:6px}
+.bar{display:grid;grid-template-columns:54px minmax(0,1fr) 64px;gap:8px;align-items:center;font-size:14px}
+.bar i{display:block;height:18px;background:var(--sun);border-radius:4px}
+.bar em{font-style:normal;text-align:right;font-variant-numeric:tabular-nums}
+section{margin-top:16px}
+.head{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;margin-bottom:8px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:10px 8px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:13px;color:var(--mute)}
+td button{min-height:40px;padding:0 10px;font-size:14px}
+.empty{color:var(--mute);padding:14px 0}
+@media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header><div class="in">
+<h1>일사량 기록장</h1>
+<p>누적 일사량 · 일출 · 일몰을 날마다 기록합니다</p>
+</div></header>
+<main>
+<div class="top">
+<div class="card">
+<h2>오늘 기록하기</h2>
+<form id="f">
+<label>날짜<input type="date" id="date" required></label>
+<label>누적 일사량 (J/㎠)<input type="number" id="solar" inputmode="decimal" step="any" min="0" placeholder="예: 756" required></label>
+<div class="row">
+<label>일출 시간<input type="time" id="rise" required></label>
+<label>일몰 시간<input type="time" id="set" required></label>
+</div>
+<button class="go" type="submit">저장</button>
+<p id="msg" role="status"></p>
+<p class="hint">해가 진 뒤(일몰 후)의 누적 일사량을 적으면 그날 전체 값이 됩니다. 같은 날짜로 다시 저장하면 고쳐집니다.</p>
+</form>
+</div>
+<div class="card">
+<h2 id="lt">최근 기록</h2>
+<div class="big">
+<div><b id="v1">–</b><span>누적 일사 J/㎠</span></div>
+<div><b id="v2">–</b><span>일출</span></div>
+<div><b id="v3">–</b><span>일몰</span></div>
+</div>
+<p class="day" id="dl"></p>
+<h2 style="margin-top:18px">최근 14일 누적 일사량</h2>
+<div class="bars" id="bars"><p class="empty">기록을 불러오는 중…</p></div>
+</div>
+</div>
+
+<section class="card">
+<div class="head"><h2 style="margin:0">전체 기록</h2><button class="ghost" id="copy" type="button">엑셀용 복사 (CSV)</button></div>
+<div id="tw"></div>
+</section>
+</main>
+
+<script>
+{
+const $=i=>document.getElementById(i);
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const mins=t=>{const m=/^(\d{1,2}):(\d{2})$/.exec(t||'');return m?(+m[1])*60+(+m[2]):null};
+const dayLen=(r,s)=>{const a=mins(r),b=mins(s);if(a==null||b==null||b<=a)return '';const d=b-a;return Math.floor(d/60)+'시간 '+pad(d%60)+'분'};
+const md=d=>{const p=String(d).split('-');return p.length===3?(+p[1])+'/'+(+p[2]):d};
+let db=null,rows=[],loaded=false;
+$('date').value=today();
+const say=(t,bad)=>{$('msg').textContent=t;$('msg').style.color=bad?'var(--red)':'var(--green)'};
+
+function render(){
+  const list=[...rows].sort((a,b)=>a.date<b.date?1:-1);
+  const last=list[0];
+  if(last){
+    $('lt').textContent='최근 기록 · '+last.date;
+    $('v1').textContent=Number(last.solar).toLocaleString('ko-KR');
+    $('v2').textContent=last.sunrise||'–';$('v3').textContent=last.sunset||'–';
+    const L=dayLen(last.sunrise,last.sunset);$('dl').innerHTML=L?'낮 길이 <strong>'+esc(L)+'</strong>':'';
+  }
+  const recent=list.slice(0,14).reverse(),max=Math.max(1,...recent.map(r=>+r.solar||0));
+  $('bars').innerHTML=recent.length?recent.map(r=>'<div class="bar"><span>'+esc(md(r.date))+'</span><i style="width:'+((+r.solar||0)/max*100).toFixed(1)+'%"></i><em>'+esc(r.solar)+'</em></div>').join(''):'<p class="empty">'+(loaded?'아직 기록이 없어요. 왼쪽에서 첫 기록을 저장하세요.':'기록을 불러오는 중…')+'</p>';
+  $('tw').innerHTML=list.length?'<table class="stack"><thead><tr><th>날짜</th><th>누적 일사 (J/㎠)</th><th>일출</th><th>일몰</th><th>낮 길이</th><th></th></tr></thead><tbody>'+list.map(r=>'<tr><td>'+esc(r.date)+'</td><td>'+esc(r.solar)+'</td><td>'+esc(r.sunrise)+'</td><td>'+esc(r.sunset)+'</td><td>'+esc(dayLen(r.sunrise,r.sunset))+'</td><td><button class="ghost" data-e="'+esc(r.date)+'">고치기</button> <button class="ghost" data-d="'+esc(r.date)+'">지우기</button></td></tr>').join('')+'</tbody></table>':'<p class="empty">'+(loaded?'저장된 기록이 없습니다.':'불러오는 중…')+'</p>';
+}
+render();
+
+$('f').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(!db){say('저장소에 연결되지 않았어요. 잠시 후 다시 해보세요.',true);return}
+  const date=$('date').value,solar=Number($('solar').value);
+  if(!date||!isFinite(solar)){say('날짜와 일사량을 확인하세요.',true);return}
+  const doc={date,solar,sunrise:$('rise').value,sunset:$('set').value,saved:new Date().toISOString()};
+  say('저장 중…');
+  try{await db.collection('days').doc(date).set(doc);say(date+' 기록을 저장했어요.');$('solar').value='';$('date').value=today()}
+  catch(err){say(err?.code==='quota_exceeded'?'저장 공간이 가득 찼어요.':'저장하지 못했어요. 다시 시도하세요.',true)}
+});
+
+$('tw').addEventListener('click',async e=>{
+  const ed=e.target.closest('[data-e]'),dl=e.target.closest('[data-d]');
+  if(ed){const r=rows.find(x=>x.date===ed.dataset.e);if(!r)return;$('date').value=r.date;$('solar').value=r.solar;$('rise').value=r.sunrise||'';$('set').value=r.sunset||'';say(r.date+' 기록을 고친 뒤 저장을 누르세요.');$('solar').focus();window.scrollTo({top:0,behavior:'smooth'})}
+  if(dl){
+    if(dl.dataset.sure!=='1'){dl.dataset.sure='1';dl.textContent='정말 지우기';dl.style.color='var(--red)';setTimeout(()=>{if(dl.isConnected){dl.dataset.sure='';dl.textContent='지우기';dl.style.color=''}},4000);return}
+    try{await db.collection('days').doc(dl.dataset.d).delete();say(dl.dataset.d+' 기록을 지웠어요.')}catch{say('지우지 못했어요.',true)}
+  }
+});
+
+$('copy').addEventListener('click',async()=>{
+  const list=[...rows].sort((a,b)=>a.date<b.date?-1:1);
+  const csv='날짜,누적일사(J/㎠),일출,일몰,낮길이\n'+list.map(r=>[r.date,r.solar,r.sunrise,r.sunset,dayLen(r.sunrise,r.sunset)].join(',')).join('\n');
+  try{await navigator.clipboard.writeText(csv);$('copy').textContent='복사됨! 엑셀에 붙여넣기'}catch{$('copy').textContent='복사 실패'}
+  setTimeout(()=>$('copy').textContent='엑셀용 복사 (CSV)',2500);
+});
+
+(async()=>{
+  const t=setTimeout(()=>{if(!loaded)say('기록을 아직 불러오지 못했어요. 인터넷 연결을 확인하세요.',true)},10000);
+  try{db=await window.claude?.use?.('db')}catch{db=null}
+  if(!db){clearTimeout(t);say('이 화면에서는 저장소를 쓸 수 없어요. claude.ai에 로그인한 상태로 열어주세요.',true);loaded=true;render();return}
+  db.collection('days').onSnapshot(s=>{
+    rows=s.docs.map(d=>({...d.data()}));
+    if(!s.metadata.fromCache){loaded=true;clearTimeout(t);if($('msg').style.color==='var(--red)')say('')}
+    render();
+  },()=>{clearTimeout(t);loaded=true;say('기록을 불러오지 못했어요.',true);render()});
+})();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
