@@ -103,6 +103,8 @@ def load_config():
         },
         "products": [x.strip() for x in g("order", "products").split(",") if x.strip()],
         # 중량 고르기 단추에 보일 무게들 (config.ini [order] weights = 3,5,10,15,20,25,30)
+        # 한 상자 최대 무게 (config.ini [order] box_max = 10). 20kg 주문 → 10kg 송장 2장. 0 이면 나누지 않음
+        "box_max": float(g("order", "box_max", "10") or 0),
         "weights": [x.strip() for x in g("order", "weights", "3,5,10,15,20,25,30").split(",") if x.strip()],
         "default_item": g("order", "default_item"),
         "url": g("epost", "url", "https://ship.epost.go.kr/ui/index.jsp"),
@@ -742,14 +744,52 @@ class App:
         waiting = {key(x) for x in self.orders if x.get("status") != "완료"}
         dup = [o for o in orders if key(o) in waiting]
         if dup:
-            self.say(f"같은 주문 {len(dup)}건({', '.join(o['name'] for o in dup[:3])})은 이미 표에 있어서 또 넣지 않았어요.")
+            self.say(f"같은 주문 {len(dup)}건({', '.join(o['name'] for o in dup[:3])})은 이미 표에 있어서 또 넣지 않았어요. 상자가 2개라면 '20kg' 으로 보내거나 한 메시지에 같이 보내 주세요.")
             orders[:] = [o for o in orders if key(o) not in waiting]
+        orders[:] = self.split_boxes(orders)
         for o in orders:
             o.setdefault("id", f"{time.time_ns()}{len(self.orders)}")
             o.update(status="대기", tracking="", source=source, at=now)
             self.orders.append(o)
         self.save_orders()
         self.refresh()
+
+    def split_boxes(self, orders):
+        """한 상자에 다 안 들어가는 주문(예: 20kg, 상자 최대 10kg)은 상자마다 송장 1장씩 나눕니다.
+        같은 메시지에 같은 주문이 두 번 오면 (10kg + 10kg) 그대로 2장으로 두고 '상자 1/2' 를 붙입니다."""
+        mx = self.cfg.get("box_max") or 0
+        out = []
+        for o in orders:
+            try:
+                w = float(str(o.get("weight") or "").replace("kg", ""))
+            except ValueError:
+                w = 0
+            if mx and w > mx:
+                n = int(-(-w // mx))
+                left = w
+                for i in range(n):
+                    b = dict(o)
+                    bw = min(mx, left)
+                    left -= bw
+                    b["weight"] = f"{bw:g}"
+                    b["box"] = f"{i + 1}/{n}"
+                    b["memo"] = " ".join(x for x in (o.get("memo"), f"[{w:g}kg 중 상자 {i + 1}/{n}]") if x)
+                    out.append(b)
+                self.say(f"{o.get('name')} {w:g}kg → 상자 {n}개({mx:g}kg씩)로 나눠 송장 {n}장을 만들어요.")
+            else:
+                out.append(o)
+        # 같은 메시지 안의 똑같은 주문 → 상자 번호
+        key = lambda o: (o.get("name"), re.sub(r"\D", "", o.get("phone") or ""), re.sub(r"\s", "", o.get("address") or ""))
+        groups = {}
+        for o in out:
+            if not o.get("box"):
+                groups.setdefault(key(o), []).append(o)
+        for g in groups.values():
+            if len(g) > 1:
+                for i, o in enumerate(g):
+                    o["box"] = f"{i + 1}/{len(g)}"
+                    o["memo"] = " ".join(x for x in (o.get("memo"), f"[상자 {i + 1}/{len(g)}]") if x)
+        return out
 
     def read_paste(self):
         text = self.paste.get("1.0", "end").strip()
