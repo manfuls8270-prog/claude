@@ -18,6 +18,12 @@ SIDO = {"경북": "경상북도", "경남": "경상남도", "전북": "전북특
         "대구": "대구광역시", "인천": "인천광역시", "광주": "광주광역시", "대전": "대전광역시", "울산": "울산광역시",
         "세종": "세종특별자치시", "경기": "경기도"}
 
+# 새 이름 → 옛 이름 (지도·우체국이 한쪽만 알 때 서로 바꿔 찾음). 빈 글자 = 그 낱말을 빼고 찾기
+OLD_NAMES = {"전남광주통합특별시": ["광주광역시", "전라남도"], "영종구": ["중구"], "검단구": ["서구"], "서해구": ["서구"],
+             "만세구": [""], "동탄구": [""], "효행구": [""], "병점구": [""],
+             "강원특별자치도": ["강원도"], "강원도": ["강원특별자치도"],
+             "전북특별자치도": ["전라북도"], "전라북도": ["전북특별자치도"]}
+
 
 def _get(kind, key, **params):
     url = API + kind + ".json?" + urllib.parse.urlencode(params)
@@ -81,7 +87,7 @@ def split_base(addr):
     for i, w in enumerate(words):
         if i >= 2 and re.fullmatch(r"(산\s?)?\d+(-\d+)?(번지)?,?", w):
             return " ".join(words[:i + 1]).rstrip(","), " ".join(words[i + 1:]).strip(" ,")
-    m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?:\s*,?\s*(.*))?$", addr)
+    m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?![\d가-힣-])(?:\s*,?\s*(.*))?$", addr)
     return (m.group(1).strip(), (m.group(2) or "").strip()) if m else (addr, "")
 
 
@@ -257,6 +263,14 @@ def _candidates(key, base, max_calls=60, detail=""):
                 break
     if not good():
         ask("keyword", base, size=10)
+    # 새로 바뀐 행정구역 이름을 지도가 아직 모를 수 있어 옛 이름으로도 (또는 그 반대로)
+    if not good():
+        for new, olds in OLD_NAMES.items():
+            if new in base.split():
+                for old in olds:
+                    ask("address", re.sub(r"\s+", " ", base.replace(new, old)).strip(), analyze_type="similar", size=10)
+                    if good():
+                        break
     # 도·시 이름을 잘못 썼을 수 있으니 (경북 밀양시 → 경남) 앞 낱말을 빼고 '시·군 + 도로 + 번호', '도로 + 번호' 로도
     if not good() and road_w and num:
         for k in range(1, len(area) + 1):
