@@ -754,6 +754,28 @@ class App:
         self.save_orders()
         self.refresh()
 
+    def split_in_table(self, waiting):
+        """표에 있는 무거운 주문을 상자별 줄로 바꿉니다. 바뀐 대기 목록을 돌려줌."""
+        new_wait = []
+        for o in waiting:
+            parts = self.split_boxes([dict(o)])
+            if len(parts) == 1:
+                new_wait.append(o)
+                continue
+            i = self.orders.index(o)
+            was_checked = o["id"] in self.checked
+            self.checked.discard(o["id"])
+            for k, b in enumerate(parts):
+                b["id"] = f"{o['id']}_{k + 1}"
+                if was_checked:
+                    self.checked.add(b["id"])
+            self.orders[i:i + 1] = parts
+            new_wait.extend(parts)
+        if len(new_wait) != len(waiting):
+            self.save_orders()
+            self.refresh()
+        return new_wait
+
     def split_boxes(self, orders):
         """한 상자에 다 안 들어가는 주문(예: 20kg, 상자 최대 10kg)은 상자마다 송장 1장씩 나눕니다.
         같은 메시지에 같은 주문이 두 번 오면 (10kg + 10kg) 그대로 2장으로 두고 '상자 1/2' 를 붙입니다."""
@@ -1187,6 +1209,8 @@ class App:
             if chat_id and self.tg:
                 self.tg.send(chat_id, "출력할 대기 주문이 없어요.")
             return
+        # 10kg 넘는 주문은 보내기 직전에도 상자마다 나눔 (업데이트 전에 들어온 주문, 나중에 중량을 20 으로 바꾼 주문 포함)
+        waiting = self.split_in_table(waiting)
         bad = [o for o in waiting if op.missing(o)]
         if bad:
             msg = f"빠진 항목이 있는 주문 {len(bad)}건은 빼고 출력해요. (빨간 줄)"
