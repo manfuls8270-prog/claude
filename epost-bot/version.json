@@ -1,6 +1,6 @@
 {
-  "version": 62,
-  "note": "전화번호를 한 글자씩 입력 + 수취인 전화번호도 입력",
+  "version": 63,
+  "note": "20kg 주문은 10kg 송장 2장 · 업데이트가 늦게 받아지던 문제 해결",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
