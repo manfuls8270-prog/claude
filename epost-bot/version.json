@@ -1,6 +1,6 @@
 {
-  "version": 64,
-  "note": "20kg 텔레그램 주문이 한 줄만 보이던 문제 해결 (10kg 2장)",
+  "version": 65,
+  "note": "주문 목록 빈 공간 없애고 메모가 다 보이게",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

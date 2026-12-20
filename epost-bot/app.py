@@ -35,7 +35,7 @@ SAVE_DIR = HERE / "저장된주문"
 FONT = ("맑은 고딕", 11) if sys.platform == "win32" else ("TkDefaultFont", 11)
 
 FIELDS = [  # (키, 표 제목, 폭)
-    ("status", "상태", 82), ("name", "받는 분", 62), ("phone", "전화", 104), ("zip", "우편번호", 58),
+    ("status", "상태", 82), ("name", "받는 분", 62), ("phone", "전화", 104), ("zip", "우편번호", 66),
     ("address", "주소", 380), ("item", "상품", 70), ("qty", "수량", 36), ("weight", "중량", 42), ("memo", "메모", 150),
     ("tracking", "송장번호", 100), ("source", "들어온 곳", 100),
 ]
@@ -552,7 +552,7 @@ class App:
         self.tree.column("chk", width=54, stretch=False, anchor="center")
         for k, t, w in FIELDS:
             self.tree.heading(k, text=t, anchor="w")
-            self.tree.column(k, width=w, stretch=(k == "address"), anchor="w")
+            self.tree.column(k, width=w, stretch=(k == "memo"), anchor="w")
         sb = ttk.Scrollbar(tf, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.pack(side="left", fill="both", expand=True)
@@ -858,11 +858,25 @@ class App:
                 tag = "even" if i % 2 else "odd"
             chk = "☑" if o["id"] in self.checked else "☐"
             self.tree.insert("", "end", iid=o["id"], values=[chk] + [vals[k] for k, _, _ in FIELDS], tags=(tag,))
+        self.fit_columns()
         w = sum(o["status"] == "대기" for o in self.orders)
         d = sum(o["status"] == "완료" for o in self.orders)
         for k, v in (("wait", w), ("done", d), ("all", len(self.orders))):
             self.stats[k].config(text=str(v))
         self.update_check_ui()
+
+    def fit_columns(self):
+        """주소·메모 칸을 글 길이에 맞춤 (주소 뒤 빈 공간을 없애고 남는 폭은 메모에)."""
+        try:
+            import tkinter.font as tkfont
+            f = tkfont.nametofont("TkDefaultFont").copy()
+            f.configure(family=FONT[0], size=9)
+            for k, lo, hi in (("address", 200, 520), ("memo", 120, 420), ("source", 70, 160)):
+                vals = [self.tree.set(i, k) for i in self.tree.get_children()]
+                need = max([f.measure(v) for v in vals] + [lo - 16]) + 16
+                self.tree.column(k, width=min(max(need, lo), hi))
+        except Exception:
+            pass
 
     def load_logo(self):
         """logo.png 가 있으면 머리에 보여 주고(회색·흰 바탕은 자동으로 지움), 없으면 '로고 넣기' 자리를 보여 줍니다."""
