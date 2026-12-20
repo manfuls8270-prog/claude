@@ -1,6 +1,6 @@
 {
-  "version": 63,
-  "note": "20kg 주문은 10kg 송장 2장 · 업데이트가 늦게 받아지던 문제 해결",
+  "version": 64,
+  "note": "20kg 텔레그램 주문이 한 줄만 보이던 문제 해결 (10kg 2장)",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

@@ -795,6 +795,8 @@ class App:
                     left -= bw
                     b["weight"] = f"{bw:g}"
                     b["box"] = f"{i + 1}/{n}"
+                    if o.get("id"):
+                        b["id"] = f"{o['id']}_{i + 1}"  # 상자마다 다른 번호 (같으면 표에 한 줄만 보임)
                     b["memo"] = " ".join(x for x in (o.get("memo"), f"[{w:g}kg 중 상자 {i + 1}/{n}]") if x)
                     out.append(b)
                 self.say(f"{o.get('name')} {w:g}kg → 상자 {n}개({mx:g}kg씩)로 나눠 송장 {n}장을 만들어요.")
@@ -836,6 +838,11 @@ class App:
     # 표
     def refresh(self):
         self.tree.delete(*self.tree.get_children())
+        seen = set()
+        for o in self.orders:  # 번호가 겹치는 주문이 있으면 고쳐서 모두 보이게
+            while o.get("id") in seen or not o.get("id"):
+                o["id"] = f"{o.get('id') or time.time_ns()}_b"
+            seen.add(o["id"])
         for i, o in enumerate(self.orders):
             vals = {k: o.get(k, "") for k, _, _ in FIELDS}
             if o["status"] == "완료":
@@ -1288,8 +1295,9 @@ class App:
                         self.root.bell()
                 elif kind == "pick":
                     _, oid, idx, cid, mid = m
-                    o = next((x for x in self.orders if x["id"] == oid), None)
-                    if o and idx >= 0 and af.pick(o, idx):
+                    same = [x for x in self.orders if x["id"] == oid or x["id"].startswith(oid + "_")]
+                    o = same[0] if same else None
+                    if o and idx >= 0 and all([af.pick(x, idx) for x in same]):
                         txt = f"✅ {o['name']} 님 주소: {o['address']} ({o.get('zip', '')})"
                     elif o:
                         txt = f"✋ {o['name']} 님 주소는 컴퓨터에서 고쳐 주세요."
