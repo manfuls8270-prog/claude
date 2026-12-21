@@ -9,7 +9,7 @@ PHONE = re.compile(r"(?:\+?82[\s.\-]*\(?0?\)?|(?<![\d]))(0?1[016789]|0\d{1,2})[\
 PLACE = ("아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터|마을|아이파크|자이|푸르지오|"
          "힐스테이트|래미안|더샵|e편한세상|롯데캐슬|스위첸|팰리스|마트|슈퍼|상회|상사|식당|농장|농원|약국|병원|의원|한의원|"
          "학교|교회|회사|공장|사무실|매장|본점|지점|편의점|카페|은행|부동산|미용실|호텔|펜션|원룸|경비실|관리실|기숙사|"
-         r"상점|세대|주인|안채|별채|옥탑|반지하|지하|현관|문앞|가든|시장|공판장|청과|유통|물류|창고|하우스|기업|산업|㈜|\(주\)")
+         r"상점|식품|세대|주인|안채|별채|옥탑|반지하|지하|현관|문앞|가든|시장|공판장|청과|유통|물류|창고|하우스|기업|산업|㈜|\(주\)")
 # 흔한 성씨 (이름 고를 때 우선)
 SURNAME = set("김이박최정강조윤장임한오서신권황안송류유홍전고문양손배백허남심노하곽성차주우구민나진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국어은편용예경봉사부가복태목형피두감음빈동온호범좌")
 ZIP = re.compile(r"\(?\b(\d{5})\b\)?")
@@ -250,7 +250,7 @@ def space_address(addr):
     for w in addr.split():
         has_area = any(AREA_END.match(x) for x in out)
         if has_area:
-            m = ROADNUM.match(w)
+            m = ROADNUM.match(w) or re.match(r"^(?P<r>[가-힣0-9]{1,8}(?:동|리|가))(?P<n>(?:산)?\d[\d-]*)$", w)
             if m and len(w) >= 4:
                 out.extend([m.group("r"), m.group("n")])
             else:
@@ -298,6 +298,19 @@ def parse(text, products=(), default_item=""):
             REGION.search(chunks[0]) or CITY.search(chunks[0]) or ROADONLY.search(chunks[0])):
         chunks[1] = chunks[0] + "\n" + chunks[1]  # 맨 앞에 덧붙인 줄은 다음 주문에
         chunks.pop(0)
+    # 빈 줄 때문에 '주소만 있는 덩어리'와 '전화만 있는 덩어리'로 갈라진 한 주문은 다시 합침
+    #  (예: 'K1/ ⏎⏎ 부산 사상구 삼락동 356-6 풍년식품 ⏎⏎ 01034429405 shin ⏎⏎ 10kg')
+    has_addr = lambda c: bool(REGION.search(c) or CITY.search(c) or ROADONLY.search(c))
+    merged = []
+    for c in chunks:
+        if merged:
+            p = merged[-1]
+            if (has_addr(p) and not find_phone(p) and find_phone(c) and not has_addr(c)) or \
+               (find_phone(p) and not has_addr(p) and has_addr(c) and not find_phone(c)):
+                merged[-1] = p + "\n" + c
+                continue
+        merged.append(c)
+    chunks = merged
     for chunk in chunks:
         o = parse_one(chunk, products)
         if not o["item"]:

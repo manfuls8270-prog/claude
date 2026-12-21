@@ -1,6 +1,6 @@
 {
-  "version": 65,
-  "note": "주문 목록 빈 공간 없애고 메모가 다 보이게",
+  "version": 66,
+  "note": "빈 줄로 주소와 전화가 떨어진 주문을 한 건으로 읽기",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
