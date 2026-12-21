@@ -1,6 +1,6 @@
 {
-  "version": 66,
-  "note": "빈 줄로 주소와 전화가 떨어진 주문을 한 건으로 읽기",
+  "version": 67,
+  "note": "'금촌 동 48호' 처럼 띄어 쓴 상세주소도 주소에 넣기",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

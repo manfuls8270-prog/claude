@@ -183,6 +183,13 @@ def parse_one(text, products=()):
             last = k
         elif num_i is not None and k > num_i:
             break
+    # '금촌 동 48호' 처럼 띄어 쓴 상세주소: 3낱말 안에 '48호·102동·3층' 이 오면 그 사이 낱말도 주소로
+    if num_i is not None and last >= num_i:
+        for k in range(last + 1, min(last + 4, len(ws))):
+            if code.match(ws[k]):
+                break
+            if re.fullmatch(r"\(?(제)?\d+(-\d+)?(동|호|층|호실)\)?,?", ws[k]):
+                last = k
     if 0 <= last < len(ws) - 1:
         order["address"] = " ".join(ws[:last + 1])
         rest = rest + " " + " ".join(ws[last + 1:])
