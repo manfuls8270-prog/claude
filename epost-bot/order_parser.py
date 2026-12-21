@@ -203,7 +203,8 @@ def parse_one(text, products=()):
     if not order["name"]:
         skip = {"고객", "주문", "배송", "택배", "주소", "연락처", "전화", "받는분", "보내는분", "메모", "부탁", "감사", "문의"}
         cands = []
-        for k, raw in enumerate(re.split(r"[\s,/]+", rest)):
+        toks = re.split(r"[\s,/]+", rest)
+        for k, raw in enumerate(toks):
             tok = re.sub(r"(고객님|님|씨|앞)$", "", raw.strip("()[]<>"))
             if not NAME.match(tok) or tok in skip or re.search(PLACE, tok):
                 continue
@@ -217,7 +218,15 @@ def parse_one(text, products=()):
             cands.append((-score, k, tok, raw))
         if cands:
             cands.sort()
-            _, _, tok, raw = cands[0]
+            _, k, tok, raw = cands[0]
+            # 영어 이름은 'Shin Minsu' 처럼 바로 뒤 영어 낱말까지 (최대 3낱말)
+            if re.fullmatch(r"[A-Za-z]+", tok):
+                for nxt in toks[k + 1:k + 3]:
+                    w = nxt.strip("()[]<>")
+                    if not re.fullmatch(r"[A-Za-z]{2,}", w) or re.fullmatch(r"(?i)kg|box", w):
+                        break
+                    tok += " " + w
+                    rest = rest.replace(nxt, " ", 1)
             order["name"] = tok
             rest = rest.replace(raw, " ", 1)
 
@@ -228,7 +237,8 @@ def parse_one(text, products=()):
         rest = rest[:m.start()] + " " + rest[m.end():]
     # 남은 글은 메모로
     if not order["memo"]:
-        left = re.sub(r"\s+", " ", rest).strip(" ,-/")
+        left = re.sub(r"(?<!\S)[()\[\]<>]+(?!\S)", " ", rest)  # 혼자 남은 괄호는 지움
+        left = re.sub(r"\s+", " ", left).strip(" ,-/")
         if left and len(left) <= 60:
             order["memo"] = left
 

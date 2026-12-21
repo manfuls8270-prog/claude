@@ -1,6 +1,6 @@
 {
-  "version": 67,
-  "note": "'금촌 동 48호' 처럼 띄어 쓴 상세주소도 주소에 넣기",
+  "version": 68,
+  "note": "영어 이름(shin, Shin Minsu) 받는 분으로 읽기 · 괄호 정리",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
