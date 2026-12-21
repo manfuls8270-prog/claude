@@ -315,6 +315,13 @@ def parse(text, products=(), default_item=""):
             REGION.search(chunks[0]) or CITY.search(chunks[0]) or ROADONLY.search(chunks[0])):
         chunks[1] = chunks[0] + "\n" + chunks[1]  # 맨 앞에 덧붙인 줄은 다음 주문에
         chunks.pop(0)
+    # 한 메시지 = 한 주문이 기본. 주소와 전화번호가 둘 이상씩 있을 때만 여러 주문으로 나눔
+    #  (순서가 뒤섞이거나 빈 줄이 있어도 주소·이름·전화·무게·상품을 한 건으로 묶음)
+    if len(chunks) > 1:
+        n_addr = sum(1 for c in chunks if REGION.search(c) or CITY.search(c) or ROADONLY.search(c))
+        n_phone = sum(1 for c in chunks if find_phone(c))  # 같은 주문을 두 번 적은 것(상자 2개)도 2건으로
+        if n_addr < 2 or n_phone < 2:
+            chunks = ["\n".join(chunks)]
     # 빈 줄 때문에 '주소만 있는 덩어리'와 '전화만 있는 덩어리'로 갈라진 한 주문은 다시 합침
     #  (예: 'K1/ ⏎⏎ 부산 사상구 삼락동 356-6 풍년식품 ⏎⏎ 01034429405 shin ⏎⏎ 10kg')
     has_addr = lambda c: bool(REGION.search(c) or CITY.search(c) or ROADONLY.search(c))

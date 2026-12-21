@@ -1,6 +1,6 @@
 {
-  "version": 68,
-  "note": "영어 이름(shin, Shin Minsu) 받는 분으로 읽기 · 괄호 정리",
+  "version": 69,
+  "note": "한 메시지 = 한 주문 (주소·전화가 둘 이상일 때만 나눔)",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
