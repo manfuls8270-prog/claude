@@ -563,7 +563,7 @@ class App:
         self.tree.tag_configure("busy", background=BUSY_BG, foreground=BUSY_FG)
         self.tree.tag_configure("odd", background=CARD)
         self.tree.tag_configure("even", background=ROW2)
-        self.tree.bind("<Double-1>", lambda e: self.edit_selected())
+        self.tree.bind("<Double-1>", lambda e: self.edit_selected(self.tree.identify_row(e.y)))
         self.tree.bind("<Delete>", lambda e: self.delete_selected())
         self.tree.bind("<Button-1>", self.on_click, add="+")
         self.tree.bind("<Control-a>", lambda e: (self.toggle_all(True), "break")[1])
@@ -1103,8 +1103,10 @@ class App:
             self.save_orders()
             self.refresh()
 
-    def edit_selected(self):
-        sel = self.selected()
+    def edit_selected(self, row=None):
+        """두 번 누른 줄을 고칩니다. [고치기] 버튼은 표에서 고른(파랗게 칠한) 줄, 없으면 체크한 줄."""
+        ids = [row] if row else (list(self.tree.selection()) or [i for i in self.tree.get_children() if i in self.checked])
+        sel = [o for i in ids for o in self.orders if o["id"] == i]
         if not sel:
             return
         o = sel[0]

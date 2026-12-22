@@ -50,7 +50,7 @@ def _naver(q, display=5):
 def _norm(s):
     s = re.sub(r"\(.*?\)", "", s or "")
     for short, full in SIDO.items():
-        s = re.sub(rf"^{full}\b", short, s.strip())
+        s = re.sub(rf"^({full}|{short}시|{short}도)(?=\s|$)", short, s.strip())  # 부산광역시·부산시 → 부산
     return re.sub(r"[\s,\-]", "", s)
 
 
@@ -518,8 +518,9 @@ def check(order, key):
         order["addr_orig"] = order["address"]
         order["address"] = new_addr
         return f"✏️ 주소를 자동으로 고쳤어요 (확인 필요): {base} → {road} ({zipc})"
-    if road and _norm(base) == _norm(jibun):  # 지번 주소였으면 도로명으로 바꿔 둠(우체국 검색이 더 잘 됨)
-        order["address"] = new_addr
+    # 보내 준 주소(지번이든 도로명이든)로 찾아지면 그대로 둠. 도로명은 우체국 검색이 안 될 때 쓰도록 따로 기억
+    if road and not same_addr(road):
+        order["road"] = new_addr
     return ""
 
 

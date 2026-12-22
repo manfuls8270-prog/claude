@@ -1,6 +1,6 @@
 {
-  "version": 69,
-  "note": "한 메시지 = 한 주문 (주소·전화가 둘 이상일 때만 나눔)",
+  "version": 70,
+  "note": "두 번 누른 줄이 열리도록 · 보낸 주소로 찾아지면 그대로 두기",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

@@ -661,8 +661,8 @@ def fill_one(page, o, default_kg="", receipt=""):
     log_step("주문인 이름")
     type_into(page, CUST_NAME, o["name"])
     log_step("주소 (우편번호검색)")
-    alts = [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
-    fill_address(page, o["address"], alts, o.get("jibun", ""))
+    alts = ([o["road"]] if o.get("road") else []) + [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
+    fill_address(page, o["address"], alts, o.get("jibun", ""))  # 보내 준 주소 먼저, 안 되면 도로명
     log_step("주문인 전화")
     if not fill_phones(page, o["phone"], "Div01"):  # 주문인 전화번호(+이동통신)
         if not type_phone(page, el(page, CUST_PHONE), o["phone"]):
