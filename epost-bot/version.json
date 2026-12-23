@@ -1,6 +1,6 @@
 {
-  "version": 83,
-  "note": "텔레그램: 표 하나로 합침 (토마토 종류 칸 추가)",
+  "version": 84,
+  "note": "앱 오른쪽 위 [텔레그램 주문표 보기]: 텔레그램 표를 앱에서 날짜별로",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

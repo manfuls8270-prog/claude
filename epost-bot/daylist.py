@@ -55,6 +55,11 @@ def get(cid, day=None):
     return load().get(day or today(), {}).get(str(cid), [])
 
 
+def days():
+    """[(날짜, 그날 받은 주문들)] 최근 날짜부터"""
+    return [(d, [r for rows in rooms.values() for r in rows]) for d, rooms in sorted(load().items(), reverse=True) if any(rooms.values())]
+
+
 def import_today(orders, cid):
     """이 기능이 생기기 전에 오늘 텔레그램으로 받은 주문을 처음 한 번 옮깁니다 (나눠진 상자는 다시 한 건으로)."""
     if DATA.exists() or not cid:
@@ -100,6 +105,13 @@ def _repeat(rows, i):
 
 def _sums(rows):
     return " · ".join(f"{k} {kg}kg" for k, kg in by_kind(rows))
+
+
+def notes_of(rows, i):
+    """주소 아래에 작게 보일 글: [(글, 빨간색인지)]"""
+    r = rows[i]
+    out = [(_extra(r), False), (_check(r), True), (f"{_repeat(rows, i)}번과 같은 주문" if _repeat(rows, i) else "", True)]
+    return [x for x in out if x[0]]
 
 
 def as_text(rows, day):

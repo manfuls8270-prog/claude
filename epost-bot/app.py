@@ -574,6 +574,9 @@ class App:
         self.tg_label = tk.Label(right, text="○  텔레그램 꺼짐", bg=CARD, fg=MUTE, font=(FONT[0], 10),
                                  padx=16, pady=8, highlightbackground=LINE, highlightthickness=1)
         self.tg_label.pack(side="left", padx=(6, 0))
+        link = tk.Label(right, text="📋 텔레그램 주문표 보기", bg=BG, fg=ACCENT, cursor="hand2", font=(FONT[0], 10, "underline"))
+        link.pack(side="left", padx=(16, 0))
+        link.bind("<Button-1>", lambda e: self.daylist_window())
         self.count = tk.Label(root)  # (예전 코드 호환용, 화면에는 안 보임)
         tk.Frame(root, bg=LINE, height=1).pack(fill="x", padx=36)
 
@@ -754,6 +757,113 @@ class App:
                     self.say(f"옵시디언 기록을 못 썼어요: {e}")
                 except Exception:
                     pass
+
+    def daylist_window(self):
+        """텔레그램으로 받은 주문을 보낸 내용 그대로 보여 주는 창 (텔레그램에 보내는 표와 같은 모양). 새 주문이 오면 저절로 바뀝니다."""
+        old = getattr(self, "day_win", None)
+        if old is not None and old.winfo_exists():
+            old.lift()
+            old.focus_force()
+            return old
+        win = self.day_win = tk.Toplevel(self.root)
+        win.title("텔레그램 주문표")
+        win.configure(bg=CARD)
+        win.geometry(f"{min(1000, win.winfo_screenwidth() - 60)}x{min(760, win.winfo_screenheight() - 110)}")
+        top = tk.Frame(win, bg=CARD, padx=24)
+        top.pack(fill="x", pady=(18, 8))
+        head = tk.Label(top, text="", bg=CARD, fg=TEXT, font=(FONT[0], 16, "bold"))
+        head.pack(side="left")
+        ttk.Button(top, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
+        pick = ttk.Combobox(top, state="readonly", width=12, font=(FONT[0], 10))
+        pick.pack(side="right", padx=(8, 12))
+        tk.Label(top, text="날짜", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="right")
+        sums = tk.Label(win, text="", bg=CARD, fg=TEXT, justify="left", anchor="w", wraplength=930, font=(FONT[0], 11))
+        sums.pack(fill="x", padx=24, pady=(0, 10))
+        area = tk.Frame(win, bg=CARD)
+        area.pack(fill="both", expand=True, padx=(24, 8), pady=(0, 18))
+        cv = tk.Canvas(area, bg=CARD, highlightthickness=0)
+        sb = ttk.Scrollbar(area, orient="vertical", command=cv.yview)
+        cv.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        cv.pack(side="left", fill="both", expand=True)
+        body = tk.Frame(cv, bg=LINE)
+        item = cv.create_window(0, 0, window=body, anchor="nw")
+        addr = []  # 창 너비에 맞춰 주소 줄바꿈
+
+        def fit(e=None):
+            w = max(cv.winfo_width(), 700)
+            cv.itemconfigure(item, width=w)
+            for lb in addr:
+                lb.configure(wraplength=max(160, w - 580))
+        cv.bind("<Configure>", fit)
+        body.bind("<Configure>", lambda e: cv.configure(scrollregion=cv.bbox("all")))
+
+        def wheel(e):
+            if body.winfo_height() > cv.winfo_height():
+                cv.yview_scroll(-1 if e.delta > 0 else 1, "units")
+        cv.configure(yscrollincrement=40)
+        win.bind("<MouseWheel>", wheel)
+        RED, GREEN, KIND = "#c0281c", "#176b3a", "#a8321f"
+        state = {"stamp": None, "days": []}
+
+        def draw():
+            for c in body.winfo_children():
+                c.destroy()
+            addr.clear()
+            day = pick.get()
+            rows = dict(state["days"]).get(day, [])
+            if not rows:
+                head.config(text="텔레그램 주문표")
+                sums.config(text="아직 받은 주문이 없어요. 텔레그램에 주문이 올라오면 여기에 나와요.")
+                body.configure(height=1)
+                return
+            head.config(text=daylist.title(rows, day))
+            sums.config(text=daylist._sums(rows))
+
+            def cell(r, c, lines, bg, center=False):
+                f = tk.Frame(body, bg=bg, padx=10, pady=8)
+                f.grid(row=r, column=c, sticky="nsew", pady=(0, 1))
+                for text, fg, size, bold in lines:
+                    lb = tk.Label(f, text=text, bg=bg, fg=fg, justify="left", font=(FONT[0], size, "bold" if bold else "normal"))
+                    lb.pack(anchor="center" if center else "w")
+                    if c == 2 and r:
+                        addr.append(lb)
+            for c, (t, w) in enumerate((("번호", 60), ("받는 분", 190), ("주소", 200), ("토마토 종류", 170), ("무게", 90))):
+                body.columnconfigure(c, minsize=w, weight=1 if c == 2 else 0)
+                cell(0, c, [(t, "#ffffff", 10, True)], GREEN)
+            for i, r in enumerate(rows):
+                k = daylist.kind(r)
+                cell(i + 1, 0, [(str(i + 1), TEXT, 13, True)], CARD, True)
+                cell(i + 1, 1, [(r["name"] or "이름 없음", TEXT if r["name"] else RED, 12, True),
+                                (r["phone"] or "전화번호 없음", MUTE if r["phone"] else RED, 10, not r["phone"])], CARD)
+                cell(i + 1, 2, [(r["address"] or "주소 없음", TEXT if r["address"] else RED, 12, False)]
+                     + [(t, RED if red else MUTE, 10, red) for t, red in daylist.notes_of(rows, i)], CARD)
+                cell(i + 1, 3, [(k, RED if k == daylist.NO_KIND else KIND, 13, True)], CARD)
+                cell(i + 1, 4, [(r["weight"] + "kg" if r["weight"] else "없음", TEXT if r["weight"] else RED, 13, True)], CARD)
+            fit()
+
+        def load():
+            """기록이 바뀌었을 때만 다시 그림"""
+            if not win.winfo_exists():
+                return
+            try:
+                stamp = daylist.DATA.stat().st_mtime_ns if daylist.DATA.exists() else 0
+                if stamp != state["stamp"]:
+                    newest = state["days"][0][0] if state["days"] else ""
+                    state["days"] = daylist.days()
+                    state["stamp"] = stamp
+                    names = [d for d, _ in state["days"]]
+                    follow = not pick.get() or pick.get() == newest  # 최근 날짜를 보고 있었으면 새 날짜로 따라감
+                    pick.configure(values=names)
+                    if names and (follow or pick.get() not in names):
+                        pick.set(names[0])
+                    draw()
+            except Exception as e:
+                sums.config(text=f"주문표를 읽지 못했어요: {e}")
+            win.after(3000, load)
+        pick.bind("<<ComboboxSelected>>", lambda e: (draw(), cv.yview_moveto(0)))
+        load()
+        return win
 
     def history_window(self):
         """우체국에 실제로 접수된 주문을 날짜별로 보고 엑셀로 저장하는 창."""
