@@ -180,6 +180,7 @@ def parse_one(text, products=()):
         if code.match(w):
             break
         road_next = re.search(r"(로|길)$", w) and k + 1 < len(ws) and re.match(r"\d", ws[k + 1])  # 지번 뒤 '송현길 78'
+        road_next = road_next or (k + 1 < len(ws) and re.fullmatch(PLACE, ws[k + 1]))  # '대은 빌딩' 처럼 띄어 쓴 건물 이름
         if (after if num_i is not None and k > num_i else addr_like).match(w) or road_next:
             last = k
         elif num_i is not None and k > num_i:

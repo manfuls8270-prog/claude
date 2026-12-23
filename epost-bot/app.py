@@ -123,6 +123,29 @@ def load_config():
 
 
 # ───────────────────────── 텔레그램 ─────────────────────────
+def order_table(orders, box_max=0):
+    """텔레그램 답장: 주문을 한 줄씩 짧게 (문제 있는 것만 ⚠️ 표시)."""
+    lines = [f"📦 주문 {len(orders)}건"]
+    for i, o in enumerate(orders, 1):
+        try:
+            w = float(str(o.get("weight") or 0))
+        except ValueError:
+            w = 0
+        n = int(-(-w // box_max)) if box_max and w > box_max else 1
+        addr = o.get("address") or "주소 없음"
+        if len(addr) > 28:
+            addr = addr[:27] + "…"
+        kg = f"{w:g}kg" if w else ""
+        line = f"{i}. {o.get('name') or '이름없음'} · {addr} · {kg}" + (f" (송장 {n}장)" if n > 1 else "")
+        miss = op.missing(o)
+        if miss:
+            line += f"\n   ⚠️ {', '.join(miss)}"
+        elif o.get("addr_orig") and not o.get("addr_confirmed"):
+            line += "\n   ✏️ 주소 고침 — 확인"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 class Telegram(threading.Thread):
     """텔레그램 봇. 받은 글을 ui_q 로 넘기고, 알림을 보냅니다."""
 
@@ -131,6 +154,20 @@ class Telegram(threading.Thread):
         self.token, self.allowed, self.ui_q, self.cfg = cfg["token"], cfg["allowed"], ui_q, cfg
         self.api = f"https://api.telegram.org/bot{self.token}/"
         self.offset = None
+        self.pending = {}   # 채팅방별로 모아 둔 주문 (여러 건을 한 번에 목록으로 보냄)
+        self.last_in = {}
+
+    BATCH_N, BATCH_WAIT = 5, 60  # 5건이 모이거나 1분 동안 새 주문이 없으면 목록을 보냄
+
+    def flush(self, force=False):
+        for cid in list(self.pending):
+            lst = self.pending[cid]
+            if lst and (force or len(lst) >= self.BATCH_N or time.time() - self.last_in.get(cid, 0) >= self.BATCH_WAIT):
+                self.pending[cid] = []
+                self.send(cid, order_table(lst, self.cfg.get("box_max") or 0))
+                for o in lst:
+                    if o.get("addr_cands") and not o.get("addr_ok"):
+                        self.ask_address(cid, o)
 
     def call(self, method, **params):
         import requests
@@ -159,7 +196,9 @@ class Telegram(threading.Thread):
             self.ui_q.put(("tg", "❌ 텔레그램에 연결하지 못했어요 (인터넷 확인)"))
         while True:
             try:
-                params = {"timeout": 30, "allowed_updates": json.dumps(["message", "callback_query"])}
+                self.flush()
+                wait = 10 if any(self.pending.values()) else 30
+                params = {"timeout": wait, "allowed_updates": json.dumps(["message", "callback_query"])}
                 if self.offset:
                     params["offset"] = self.offset
                 res = self.call("getUpdates", **params)
@@ -192,6 +231,7 @@ class Telegram(threading.Thread):
             self.send(cid, "주문 글을 그대로 보내 주세요. 여러 건은 빈 줄로 구분해요.\n"
                            "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기")
         elif cmd in ("/print", "출력", "/출력", "송장출력"):
+            self.flush(force=True)  # 모아 둔 목록 먼저 보내고 출력
             self.ui_q.put(("print", cid))
         elif cmd in ("/status", "현황", "/현황"):
             self.ui_q.put(("status_req", cid))
@@ -211,20 +251,9 @@ class Telegram(threading.Thread):
             who = msg.get("from") or {}
             name = (who.get("first_name", "") + " " + who.get("last_name", "")).strip() or who.get("username", "")
             self.ui_q.put(("add", orders, f"텔레그램·{name}" if group and name else "텔레그램"))
-            lines = [f"📦 주문 {len(orders)}건 받았어요.\n"]
-            if notes:
-                lines += notes + [""]
-            for i, o in enumerate(orders, 1):
-                lines.append(op.describe(o, i))
-                miss = op.missing(o)
-                if miss:
-                    lines.append("⚠️ 빠진 항목: " + ", ".join(miss) + " (컴퓨터에서 고쳐 주세요)")
-                lines.append("")
-            lines.append("출력하려면 '출력' 이라고 보내 주세요.")
-            self.send(cid, "\n".join(lines))
-            for o in orders:
-                if o.get("addr_cands"):
-                    self.ask_address(cid, o)
+            self.pending.setdefault(cid, []).extend(orders)  # 바로 답하지 않고 모았다가 목록으로
+            self.last_in[cid] = time.time()
+            self.flush()
 
     def ask_address(self, cid, o):
         """주소 후보를 버튼으로 보여 줍니다."""
@@ -1357,7 +1386,9 @@ class App:
                     self.tg.send(m[1], f"출력 대기 {w}건 · 완료 {d}건")
                 elif kind == "notify":
                     self.say(m[1])
-                    self.tg_all(m[1])
+                    # 텔레그램에는 문제·할 일만 (건별 ✅·진행 소식은 앱 화면에만)
+                    if m[1][:1] in ("❌", "⚠", "⏸", "✍") or "직접" in m[1] or "찾지 못했" in m[1]:
+                        self.tg_all(m[1])
                 elif kind in ("done", "not_ready", "error"):
                     ids = m[1]
                     byid = {o["id"]: o for o in self.orders}
