@@ -168,8 +168,9 @@ class Telegram(threading.Thread):
         except Exception:
             pass
 
-    def send_list(self, cid, day=None, new=0):
-        """그날 받은 주문 전체를 번호 붙인 표 그림으로 보냅니다 (그림이 안 되면 글로). new = 방금 들어온 건수"""
+    def send_list(self, cid, day=None, new=0, orders=True):
+        """그날 받은 주문 표와 포장 표를 그림 묶음 하나로 보냅니다 (그림이 안 되면 글로).
+        new = 방금 들어온 건수, orders=False 면 포장 표만"""
         day = day or daylist.today()
         try:
             rows = daylist.get(cid, day)
@@ -179,24 +180,35 @@ class Telegram(threading.Thread):
         if not rows:
             self.send(cid, "오늘 받은 주문이 아직 없어요.")
             return
-        new_from = len(rows) - new if new else None
+        cap = "📋 " + daylist.title(rows, day) if orders else "🍅 포장할 토마토 · " + daylist.title(rows, day).replace(" 주문 목록", "")
         sent = 0
         try:
-            import requests
-            pics = daylist.as_images(rows, day, new_from)
-            for pic in pics:
-                r = requests.post(self.api + "sendPhoto", data={"chat_id": cid, "caption": "📋 " + daylist.title(rows, day)},
-                                  files={"photo": ("list.png", pic, "image/png")}, timeout=60).json()
-                if not r.get("ok"):
-                    raise RuntimeError(r.get("description", ""))
+            pics = daylist.as_images(rows, day, len(rows) - new if new else None, orders)
+            for i in range(0, len(pics), 10):  # 텔레그램 그림 묶음은 한 번에 10장까지
+                self.send_photos(cid, pics[i:i + 10], cap)
                 sent += 1
         except Exception:
+            traceback.print_exc()
             if not sent:
-                text = daylist.as_text(rows, day)
-                while text:  # 텔레그램 글자 수 제한(4096)에 맞춰 줄 단위로 나눔
-                    cut = len(text) if len(text) <= 3900 else (text.rfind("\n", 0, 3900) if "\n" in text[1:3900] else 3900)
-                    self.send(cid, text[:cut])
-                    text = text[cut:].lstrip("\n")
+                for text in ([daylist.as_text(rows, day)] if orders else []) + [daylist.pack_text(rows, day)]:
+                    while text:  # 텔레그램 글자 수 제한(4096)에 맞춰 줄 단위로 나눔
+                        cut = len(text) if len(text) <= 3900 else (text.rfind("\n", 1, 3900) if "\n" in text[1:3900] else 3900)
+                        self.send(cid, text[:cut])
+                        text = text[cut:].lstrip("\n")
+
+    def send_photos(self, cid, pics, caption):
+        import requests
+        if len(pics) == 1:
+            url, data = "sendPhoto", {"chat_id": cid, "caption": caption}
+            files = {"photo": ("list.png", pics[0], "image/png")}
+        else:
+            media = [{"type": "photo", "media": f"attach://p{k}"} for k in range(len(pics))]
+            media[0]["caption"] = caption
+            url, data = "sendMediaGroup", {"chat_id": cid, "media": json.dumps(media)}
+            files = {f"p{k}": (f"list{k}.png", pic, "image/png") for k, pic in enumerate(pics)}
+        r = requests.post(self.api + url, data=data, files=files, timeout=90).json()
+        if not r.get("ok"):
+            raise RuntimeError(r.get("description", ""))
 
     def notify_all(self, text):
         for cid in self.allowed:
@@ -248,10 +260,13 @@ class Telegram(threading.Thread):
         if cmd in ("/start", "/help", "도움말"):
             self.send(cid, "주문 글을 그대로 보내 주세요. 여러 건은 빈 줄로 구분해요.\n"
                            "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기\n"
-                           "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기")
+                           "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기\n"
+                           "· 포장 또는 /pack : 토마토 종류별로 포장할 양 보기")
         elif cmd in ("/print", "출력", "/출력", "송장출력"):
             self.flush(force=True)  # 모아 둔 목록 먼저 보내고 출력
             self.ui_q.put(("print", cid))
+        elif cmd in ("/pack", "포장", "/포장", "포장목록", "포장표"):
+            self.send_list(cid, orders=False)
         elif cmd in ("/list", "목록", "/목록", "오늘목록", "주문목록"):
             if self.pending.get(cid):
                 self.last_in[cid] = 0
