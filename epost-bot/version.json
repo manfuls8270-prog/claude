@@ -1,6 +1,6 @@
 {
-  "version": 76,
-  "note": "베트남·영어 이름(Nguyễn Thị Lan) · 비산7동 같은 행정동 지번도 찾기",
+  "version": 77,
+  "note": "지번으로 찾아지면 도로명으로 바꾸지 않음 (비산7동=비산동)",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

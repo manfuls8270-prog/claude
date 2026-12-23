@@ -555,8 +555,9 @@ def check(order, key):
         cn = _norm(c).replace(" ", "")
         if cn == nb or cn.endswith(nb):
             return True
-        cw = {_norm(x) for x in re.sub(r"\(.*?\)", "", c).split()}
-        return all(_norm(w) in cw for w in base.split()) and _num(c) == num  # 낱말 단위로 같아야 함 ('북성' ≠ '북성로')
+        dong = lambda x: re.sub(r"^(\S+?)\d+동$", r"\1동", _norm(x))  # 비산7동 = 비산동 (행정동·법정동)
+        cw = {dong(x) for x in re.sub(r"\(.*?\)", "", c).split()}
+        return all(dong(w) in cw for w in base.split()) and _num(c) == num  # 낱말 단위로 같아야 함 ('북성' ≠ '북성로')
     changed = not any(same_addr(c) for c in (road, jibun))
     order["addr_ok"] = True
     if zipc:
