@@ -179,7 +179,8 @@ def parse_one(text, products=()):
     for k, w in enumerate(ws):
         if code.match(w):
             break
-        if (after if num_i is not None and k > num_i else addr_like).match(w):
+        road_next = re.search(r"(로|길)$", w) and k + 1 < len(ws) and re.match(r"\d", ws[k + 1])  # 지번 뒤 '송현길 78'
+        if (after if num_i is not None and k > num_i else addr_like).match(w) or road_next:
             last = k
         elif num_i is not None and k > num_i:
             break

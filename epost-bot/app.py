@@ -1176,8 +1176,10 @@ class App:
                         if o.get("addr_ok") is False:
                             o["addr_ok"] = True
                             n = f"ℹ️ {o['name']} 님 주소는 카카오에서 못 찾았지만, 직접 확인한 주소로 우체국에서 검색할게요."
+                        self.copy_to_boxes(o)
                         self.ui_q.put(("rechecked", [n] if n else []))
                     threading.Thread(target=work, daemon=True).start()
+            self.copy_to_boxes(o)  # 20kg 를 나눈 다른 상자 줄에도 똑같이
             self.save_orders()
             self.refresh()
             win.destroy()
@@ -1185,6 +1187,21 @@ class App:
         ttk.Button(win, text="저장", style="Ink.TButton", command=ok).grid(row=r, column=1, sticky="e", padx=8, pady=8)
         win.bind("<Return>", ok)
         ents["name"].focus_set()
+
+    def copy_to_boxes(self, o):
+        """한 주문을 상자별로 나눈 줄(번호 '…_1', '…_2')은 받는 분·전화·주소를 함께 고칩니다 (무게·메모는 그대로)."""
+        if not o.get("box") or "_" not in o.get("id", ""):
+            return
+        root = o["id"].rsplit("_", 1)[0]
+        keys = ("name", "phone", "zip", "address", "item", "qty", "addr_ok", "addr_confirmed", "addr_orig",
+                "addr_guess", "addr_cands", "jibun", "road")
+        for x in self.orders:
+            if x is not o and x.get("box") and x["id"].rsplit("_", 1)[0] == root and x.get("status") != "완료":
+                for k in keys:
+                    if k in o:
+                        x[k] = o[k]
+                    else:
+                        x.pop(k, None)
 
     # 업데이트
     def check_update(self):

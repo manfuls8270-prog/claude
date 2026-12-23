@@ -438,8 +438,18 @@ def check(order, key):
     order.pop("addr_guess", None)
     order.pop("jibun", None)
     base, detail = split_base(order["address"])
+    # '송촌동 223-2 송현길 78' 처럼 지번 뒤에 도로명 주소를 또 적은 경우: 뒤의 도로명은 상세주소가 아님
+    m = re.match(r"^(\S*(?:로|길)\s*\d+(?:-\d+)?)(?![\d가-힣-])\s*(.*)$", detail or "")
+    if m:
+        order["road"] = " ".join(base.split()[:2] + [m.group(1)])  # 우체국 검색이 안 될 때 쓸 도로명
+        detail = m.group(2).strip()
+        order["address"] = (base + (" " + detail if detail else "")).strip()
     try:
-        cands = _candidates(key, base, detail=detail)
+        hint = detail
+        if not building_name(detail):  # 가게 이름을 주소 밖(메모)에 적은 경우: 'K5/ 신창청과야채'
+            import order_parser
+            hint = next((w for w in (order.get("memo") or "").split() if re.search(order_parser.PLACE, w)), "") or detail
+        cands = _candidates(key, base, detail=hint)
     except Exception as e:
         order["addr_ok"] = None  # 인터넷 문제 → 판단 보류
         code = getattr(e, "code", None)
@@ -456,6 +466,27 @@ def check(order, key):
         order["addr_cands"] = []
         return f"⚠️ 주소를 찾지 못했어요: {base}"
     num = _num(base)
+    if not num and not re.search(r"(동|리|가)$", base.split()[-1] if base.split() else ""):
+        # 건물번호가 없는 도로명 주소: 아무 번호나 고르지 않음. 가게·건물 이름으로 찾은 주소만 씀
+        by_bld = getattr(_candidates, "by_building", set())
+        hit = [(r, j, z) for r, j, z in cands if r in by_bld and _num(r)]
+        if hit:
+            r, j, z = hit[0]
+            order["addr_orig"] = order["address"]
+            order["address"] = (r + (" " + detail if detail else "")).strip()
+            order["addr_ok"], order["addr_guess"] = True, True
+            if z:
+                order["zip"] = z
+            return f"✏️ 건물번호가 없어 가게·건물 이름으로 찾았어요 (꼭 확인): {base} → {r} ({z})"
+        order["addr_ok"] = False
+        order["addr_cands"] = [[(r + (" " + detail if detail else "")).strip(), z] for r, j, z in cands if _num(r)][:6]
+        return f"⚠️ 건물번호가 없어요: {base} — 번호를 넣어 주세요"
+    if num:  # 건물번호가 있는 주소인데 번호 없는 후보('서부남로566번길')는 버림
+        cands = [(r, j, z) for r, j, z in cands if _num(r) or _num(j)]
+        if not cands:
+            order["addr_ok"] = False
+            order["addr_cands"] = []
+            return f"⚠️ 주소를 찾지 못했어요: {base}"
 
     by_bld = getattr(_candidates, "by_building", set())
 
