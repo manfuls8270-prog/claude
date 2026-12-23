@@ -984,6 +984,7 @@ def wait_user_register(page, timeout_sec=900):
 
 
 MAIN_ALL = "_form_div_contents_div_work_grdMain_head_gridrow_-1_cell_-1_0GridCellContainerElement"
+PRINTED = "🖨 라벨 인쇄를 마쳤어요."  # 이 글로 시작하는 소식이 오면 app.py 가 텔레그램에 완료를 알림
 PRINT_WORDS = ("라벨인쇄", "라벨 인쇄", "운송장출력", "라벨출력")
 
 
@@ -1073,7 +1074,7 @@ def select_all_and_print(page, notify, confirm=True, receipt="", auto_print=Fals
             b.first.click()  # 라벨인쇄 → '운송장출력(팝업)' 창
             if auto_print:
                 if click_print_popup(page):
-                    notify(f"🖨 [{w}] → 운송장출력 창의 [인쇄] 까지 눌렀어요.")
+                    notify(PRINTED + f" ([{w}] → 운송장출력 창의 [인쇄] 까지 눌렀어요)")
                 else:
                     notify(f"🖨 [{w}] 를 눌렀는데 운송장출력 창의 [인쇄] 를 찾지 못했어요. 직접 눌러 주세요.")
             else:

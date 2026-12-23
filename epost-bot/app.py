@@ -103,6 +103,7 @@ def load_config():
         "token": g("telegram", "bot_token"),
         # 마지막 주문 뒤 몇 분 조용하면 주문 표를 보낼지 (config.ini [telegram] list_wait_min = 3)
         "list_wait": _minutes(g("telegram", "list_wait_min", "3")) * 60,
+        "ask_address": g("telegram", "ask_address", "no").lower() == "yes",
         "allowed": set(re.findall(r"-?\d+", g("telegram", "allowed_chat_ids"))),
         "sender": {
             "name": g("sender", "name"), "phone": g("sender", "phone"),
@@ -154,7 +155,8 @@ class Telegram(threading.Thread):
                 for day in sorted({o["day"] for o in lst}):  # 보통 오늘 하루 (자정을 넘기면 날짜별로)
                     self.send_list(cid, day, sum(o["day"] == day for o in lst))
                 for o in lst:
-                    if o.get("addr_cands") and not o.get("addr_ok"):
+                    # 주소 고르기 단추는 주문마다 글이 올라와서 기본은 끔 (앱에서 두 번 눌러 고침)
+                    if self.cfg.get("ask_address") and o.get("addr_cands") and not o.get("addr_ok"):
                         self.ask_address(cid, o)
 
     def call(self, method, **params):
@@ -527,6 +529,7 @@ def open_path(p):
 class App:
     def __init__(self, root):
         self.problems = []  # 이번 등록에서 생긴 문제들
+        self.printed = False  # 이번 등록에서 라벨 [인쇄] 까지 눌렀는지
         self.root = root
         self.cfg = load_config()
         af.NAVER = self.cfg.get("naver") or ("", "")
@@ -1526,9 +1529,9 @@ class App:
                     self.say(m[1])
                     if m[1][:1] in ("❌", "⚠", "⏸"):
                         self.problem(m[1])
-                    # 진행·문제·완료 소식은 앱 화면에만. 텔레그램에는 사람이 꼭 해야 할 일(우체국 로그인)만
-                    if m[1].startswith("🔐 우체국 로그인이 필요해요"):
-                        self.tg_all(m[1])
+                    # 진행·문제·로그인 소식은 앱 화면에만. 텔레그램에는 라벨 인쇄까지 끝났을 때 한 번만 (아래 done)
+                    if m[1].startswith("🖨 라벨 인쇄를 마쳤어요"):
+                        self.printed = True
                 elif kind in ("done", "not_ready", "error"):
                     ids = m[1]
                     byid = {o["id"]: o for o in self.orders}
@@ -1565,6 +1568,9 @@ class App:
                             if oid in byid:
                                 byid[oid]["status"] = "대기"
                         msg = f"❌ 출력 중 문제가 생겼어요: {m[2]} — 주문은 다시 대기로 돌려놨어요."
+                    if kind == "done" and self.printed and taken:
+                        self.tg_all(f"✅ 송장 라벨 인쇄 완료 · {len(taken)}장")
+                    self.printed = False
                     self.save_orders()
                     self.refresh()
                     if kind == "error":
