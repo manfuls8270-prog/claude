@@ -166,9 +166,9 @@ class Telegram(threading.Thread):
 
     def send(self, chat_id, text):
         try:
-            self.call("sendMessage", chat_id=chat_id, text=text[:4000])
+            return bool(self.call("sendMessage", chat_id=chat_id, text=text[:4000]).get("ok"))
         except Exception:
-            pass
+            return False
 
     def send_list(self, cid, day=None, new=0):
         """그날 받은 주문 표를 그림으로 보냅니다 (그림이 안 되면 글로). new = 방금 들어온 건수"""
@@ -181,21 +181,28 @@ class Telegram(threading.Thread):
         if not rows:
             self.send(cid, "오늘 받은 주문이 아직 없어요.")
             return
-        cap = "📋 " + daylist.title(rows, day)
+        self.send_rows(cid, rows, day, len(rows) - new if new else None)
+
+    def send_rows(self, cid, rows, day, new_from=None, name="주문 목록"):
+        """표를 그림으로 보냄 (안 되면 글로). 보냈으면 True"""
+        cap = "📋 " + daylist.title(rows, day, name)
         sent = 0
         try:
-            pics = daylist.as_images(rows, day, len(rows) - new if new else None)
+            pics = daylist.as_images(rows, day, new_from, name)
             for i in range(0, len(pics), 10):  # 텔레그램 그림 묶음은 한 번에 10장까지
                 self.send_photos(cid, pics[i:i + 10], cap)
                 sent += 1
         except Exception:
             traceback.print_exc()
             if not sent:
-                text = daylist.as_text(rows, day)
+                text, ok = daylist.as_text(rows, day, name), True
                 while text:  # 텔레그램 글자 수 제한(4096)에 맞춰 줄 단위로 나눔
                     cut = len(text) if len(text) <= 3900 else (text.rfind("\n", 1, 3900) if "\n" in text[1:3900] else 3900)
-                    self.send(cid, text[:cut])
+                    ok = self.send(cid, text[:cut]) and ok
                     text = text[cut:].lstrip("\n")
+                return ok
+            return False  # 여러 장 중 일부만 감
+        return True
 
     def send_photos(self, cid, pics, caption):
         import requests
@@ -930,6 +937,25 @@ class App:
                 return
             self.say(f"접수 목록을 엑셀로 저장했어요: {p.name}")
             open_path(p)
+        def to_telegram():
+            sel = left.selection()
+            if len(sel) != 1:
+                messagebox.showinfo("텔레그램", "올릴 날짜를 하나만 골라 주세요.", parent=win)
+                return
+            if not self.tg or not self.cfg["allowed"]:
+                messagebox.showinfo("텔레그램", "텔레그램이 연결돼 있지 않아요.", parent=win)
+                return
+            day, rows = sel[0], daylist.from_labels(picked())
+            if not messagebox.askyesno("텔레그램", f"{daylist.title(rows, day, '송장 목록')}\n\n이 표를 텔레그램 방에 올릴까요?", parent=win):
+                return
+            tg_btn.config(state="disabled")
+            self.say("텔레그램에 표를 올리는 중…")
+            cid = min(self.cfg["allowed"], key=int)  # 단체방(- 번호)이 있으면 단체방에
+
+            def work():
+                ok = self.tg.send_rows(cid, rows, day, name="송장 목록")
+                self.ui_q.put(("tg_sent", ok, tg_btn))
+            threading.Thread(target=work, daemon=True).start()
         left.bind("<<TreeviewSelect>>", show)
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="전체 엑셀", style="Small.TButton",
@@ -937,6 +963,8 @@ class App:
         ttk.Button(bar, text="고른 날 엑셀", style="Ink.TButton",
                    command=lambda: excel(picked(), left.selection()[0] if len(left.selection()) == 1 else "고른날")
                    ).pack(side="right", padx=(0, 8))
+        tg_btn = ttk.Button(bar, text="텔레그램에 올리기", style="Small.TButton", command=to_telegram)
+        tg_btn.pack(side="right", padx=(0, 8))
         tk.Label(bar, text="여러 날은 Ctrl 을 누른 채 날짜를 고르세요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
         if days:
             left.selection_set(days[0][0])
@@ -1625,6 +1653,10 @@ class App:
                     self.refresh()
                     if m[1]:
                         self.say(" / ".join(m[1]))
+                elif kind == "tg_sent":
+                    self.say("텔레그램에 표를 올렸어요." if m[1] else "❌ 텔레그램에 표를 올리지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.")
+                    if m[2].winfo_exists():
+                        m[2].config(state="normal")
                 elif kind == "print":
                     self.print_waiting(chat_id=m[1])
                 elif kind == "status_req" and self.tg:

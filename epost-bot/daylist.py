@@ -91,10 +91,35 @@ def _kg(rows):
     return f"{total:g}"
 
 
-def title(rows, day):
+def _float(x):
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def from_labels(recs):
+    """접수(송장) 기록 → 표 줄. 상자마다 나뉜 송장은 다시 주문 한 건으로 합칩니다 (10kg 송장 2장 → 20kg)."""
+    rows, at = [], {}
+    for o in recs:
+        r = row(o, (str(o.get("source") or "").split("·", 1) + [""])[1])
+        m = SPLIT.search(r["memo"])
+        r["memo"] = SPLIT.sub("", r["memo"]).strip()
+        root = str(o.get("id") or "").rsplit("_", 1)[0]
+        if m and m.group(1) and root:
+            if root in at:
+                first = at[root]
+                first["weight"] = f"{_float(first['weight']) + _float(r['weight']):g}"
+                continue
+            at[root] = r
+        rows.append(r)
+    return rows
+
+
+def title(rows, day, name="주문 목록"):
     d = datetime.strptime(day, "%Y-%m-%d")
     kg = _kg(rows)
-    return f"{d.month}월 {d.day}일 주문 목록 · {len(rows)}건" + (f" · {kg}kg" if kg != "0" else "")
+    return f"{d.month}월 {d.day}일 {name} · {len(rows)}건" + (f" · {kg}kg" if kg != "0" else "")
 
 
 def _repeat(rows, i):
@@ -114,9 +139,9 @@ def notes_of(rows, i):
     return [x for x in out if x[0]]
 
 
-def as_text(rows, day):
+def as_text(rows, day, name="주문 목록"):
     """그림을 못 만들 때 보내는 글"""
-    out = [f"📋 {title(rows, day)}", _sums(rows)]
+    out = [f"📋 {title(rows, day, name)}", _sums(rows)]
     for i, r in enumerate(rows):
         notes = [x for x in (_extra(r), _check(r), f"{_repeat(rows, i)}번과 같은 주문" if _repeat(rows, i) else "") if x]
         out.append(f"{i + 1}. {kind(r)} · {r['weight'] + 'kg' if r['weight'] else '무게 없음'}\n"
@@ -133,7 +158,7 @@ td.n{font-weight:700;text-align:center;font-size:20px}td.w,td.k{font-weight:700;
 tr.new td{background:#e6f4ea}.no{color:#c0281c;font-weight:700}p{margin:12px 0 0;font-size:15px;color:#5d5b55}"""
 
 
-def as_html(rows, day, start=0, stop=None, new_from=None):
+def as_html(rows, day, start=0, stop=None, new_from=None, name="주문 목록"):
     e, no = html.escape, lambda t: f'<span class="no">{t}</span>'
     many = len({r["who"] for r in rows}) > 1  # 보낸 사람이 여럿일 때만 이름을 함께
     body = ""
@@ -152,7 +177,7 @@ def as_html(rows, day, start=0, stop=None, new_from=None):
                  f'<td class="k">{no(NO_KIND) if kind(r) == NO_KIND else e(kind(r))}</td>'
                  f'<td class="w">{(e(r["weight"]) + "kg") if r["weight"] else no("없음")}</td></tr>')
     foot = "<p>초록색 줄이 방금 들어온 주문이에요.</p>" if new_from else ""
-    return (f'<!doctype html><meta charset="utf-8"><style>{CSS}</style><div id="t"><h1>{e(title(rows, day))}</h1><p class="s">{e(_sums(rows))}</p><table>'
+    return (f'<!doctype html><meta charset="utf-8"><style>{CSS}</style><div id="t"><h1>{e(title(rows, day, name))}</h1><p class="s">{e(_sums(rows))}</p><table>'
             f'<colgroup><col style="width:58px"><col style="width:175px"><col><col style="width:128px"><col style="width:84px"></colgroup>'
             f'<tr><th>번호</th><th>받는 분</th><th>주소</th><th>토마토 종류</th><th>무게</th></tr>{body}</table>{foot}</div>')
 
@@ -195,7 +220,7 @@ def _check(r):
     return "무게 확인!" if re.search(r"\d\s*(?:kg|키로|킬로)", r["memo"], re.I) else ""
 
 
-def as_images(rows, day, new_from=None):
+def as_images(rows, day, new_from=None, name="주문 목록"):
     """표 그림(PNG)들. 우체국용 크롬과 따로, 보이지 않는 크롬을 잠깐 켜서 그립니다."""
     from playwright.sync_api import sync_playwright
     first = 0
@@ -211,7 +236,7 @@ def as_images(rows, day, new_from=None):
             pg = b.new_page(viewport={"width": 760, "height": 600}, device_scale_factor=2)
             pg.set_default_timeout(15000)
             for s in range(first, len(rows), PER_IMAGE):
-                pg.set_content(as_html(rows, day, s, s + PER_IMAGE, new_from))
+                pg.set_content(as_html(rows, day, s, s + PER_IMAGE, new_from, name))
                 out.append(pg.locator("#t").screenshot())
         finally:
             b.close()
