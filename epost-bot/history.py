@@ -9,11 +9,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "접수기록.json"
-KEEP = ("id", "name", "phone", "zip", "address", "item", "qty", "weight", "memo", "source")
+KEEP = ("id", "name", "phone", "zip", "address", "addr_orig", "addr_sent", "item", "qty", "weight", "memo", "source")
 OLD = "예전 주문 (주문 들어온 날짜)"
 COLS = (("date", "접수일", 12), ("time", "시각", 8), ("receipt", "주문접수처", 12), ("name", "받는 분", 16),
-        ("phone", "전화번호", 16), ("zip", "우편번호", 10), ("address", "주소", 52), ("item", "상품", 18),
-        ("qty", "수량", 7), ("weight", "무게(kg)", 9), ("memo", "메모", 28), ("source", "들어온 곳", 14), ("note", "비고", 26))
+        ("phone", "전화번호", 16), ("address", "주소 (보낸 그대로)", 52),
+        ("kind", "토마토 종류", 16), ("weight", "주문 무게(kg)", 14), ("labels", "송장 수", 9), ("memo", "메모", 28),
+        ("zip", "우편번호", 10), ("sent_to", "송장에 들어간 주소", 52), ("source", "들어온 곳", 14), ("note", "비고", 26))
 
 
 def load():
@@ -68,6 +69,27 @@ def by_day(rows):
     return sorted(days.items(), reverse=True)
 
 
+def orders_of(rows):
+    """송장 줄들 → 주문한 그대로 한 건씩 (10kg 송장 2장 → 20kg 주문 1건). 날짜별로 묶음"""
+    import daylist
+    out = []
+    for d, rs in sorted(by_day(rows)):
+        for r in daylist.from_labels(sorted(rs, key=lambda r: r["time"])):
+            rec = r["rec"]
+            out.append(dict(r, date=d, time=rec["time"], receipt=rec["receipt"], zip=rec.get("zip", ""), kind=daylist.kind(r),
+                            sent_to=rec["address"], source=rec.get("source", ""), note=rec.get("note", "")))
+    return out
+
+
+def fill_original(rows, orders):
+    """예전 기록에 '보낸 그대로의 주소' 가 없으면 표에 남은 주문에서 채웁니다."""
+    byid = {o.get("id"): o.get("addr_orig") for o in orders}
+    for r in rows:
+        if not r.get("addr_orig") and byid.get(r["id"]):
+            r["addr_orig"] = byid[r["id"]]
+    return rows
+
+
 def kg(rows):
     total = 0.0
     for r in rows:
@@ -79,24 +101,25 @@ def kg(rows):
 
 
 def save_excel(rows, folder, tag):
-    """첫 장은 날짜별 합계, 둘째 장은 접수 목록."""
+    """첫 장은 날짜별 합계, 둘째 장은 주문 목록 (주문한 그대로 한 줄, 송장 수는 따로)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     folder.mkdir(exist_ok=True)
     wb = Workbook()
     ws, wl = wb.active, wb.create_sheet("접수 목록")
     ws.title = "날짜별 합계"
-    ws.append(["접수일", "송장 수", "무게 합계(kg)"])
+    ws.append(["접수일", "주문", "송장 수", "무게 합계(kg)"])
+    orders = orders_of(rows)
     for d, rs in by_day(rows):
-        ws.append([d, len(rs), float(kg(rs))])
-    ws.append(["합계", len(rows), float(kg(rows))])
+        ws.append([d, sum(o["date"] == d for o in orders), len(rs), float(kg(rs))])
+    ws.append(["합계", len(orders), len(rows), float(kg(rows))])
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
     wl.append([c[1] for c in COLS])
-    for r in sorted(rows, key=lambda r: (r["date"], r["time"])):
+    for r in orders:
         vals = [r.get(c[0], "") for c in COLS]
         for i, c in enumerate(COLS):
-            if c[0] in ("qty", "weight"):
+            if c[0] == "weight":
                 try:
                     vals[i] = float(vals[i])
                 except (TypeError, ValueError):
@@ -105,7 +128,7 @@ def save_excel(rows, folder, tag):
         for c in wl[wl.max_row]:
             if isinstance(c.value, str):
                 c.data_type = "s"  # '=' 로 시작하는 메모도 수식이 아니라 글자로
-    for sh, widths in ((ws, (14, 10, 16)), (wl, [c[2] for c in COLS])):
+    for sh, widths in ((ws, (14, 8, 10, 16)), (wl, [c[2] for c in COLS])):
         for c, w in zip(sh[1], widths):
             c.font = Font(bold=True)
             c.fill = PatternFill("solid", fgColor="ECEBE7")

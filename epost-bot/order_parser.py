@@ -4,6 +4,8 @@ AI를 쓰지 않고 정해진 규칙으로만 찾기 때문에 비용이 들지 
 """
 import re
 
+import spacing
+
 PHONE = re.compile(r"(?:\+?82[\s.\-]*\(?0?\)?|(?<![\d]))(0?1[016789]|0\d{1,2})[\s.\-)]*(\d{3,4})[\s.\-]*(\d{4})(?!\d)")
 # 가게·건물 이름 끝말 (주소 뒤의 '아시아마트', '행복상회' 같은 것은 상세주소)
 PLACE = ("아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터|마을|아이파크|자이|푸르지오|"
@@ -180,8 +182,8 @@ def parse_one(text, products=()):
     for k, w in enumerate(ws):
         if code.match(w):
             break
-        road_next = re.search(r"(로|길)$", w) and k + 1 < len(ws) and re.match(r"\d", ws[k + 1])  # 지번 뒤 '송현길 78'
-        road_next = road_next or (k + 1 < len(ws) and re.fullmatch(PLACE, ws[k + 1]))  # '대은 빌딩' 처럼 띄어 쓴 건물 이름
+        road_next = re.search(r"(로|길)$", w) and k + 1 < len(ws) and re.match(r"\d", ws[k + 1])  # 지번 뒤 '가나길12'
+        road_next = road_next or (k + 1 < len(ws) and re.fullmatch(PLACE, ws[k + 1]))  # '행복 빌딩' 처럼 띄어 쓴 건물 이름
         if (after if num_i is not None and k > num_i else addr_like).match(w) or road_next:
             last = k
         elif num_i is not None and k > num_i:
@@ -250,48 +252,24 @@ def parse_one(text, products=()):
             order["memo"] = left
 
     order["address"] = space_address(re.sub(r"\s+", " ", order["address"]).strip())
+    fill_name(order)
     return order
 
 
+NO_NAME = "."  # 받는 분 이름이 없는 주문은 점을 찍어 등록 (사장님 지시)
+
+
+def fill_name(order):
+    """주소와 전화번호는 있는데 이름만 없으면 '.' 을 이름으로"""
+    if not (order.get("name") or "").strip() and order.get("address") and order.get("phone"):
+        order["name"] = NO_NAME
+
+
 PROV = r"(?:전남광주|서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)(?:통합특별시|특별시|광역시|특별자치시|특별자치도|도)?"
-GLUED = re.compile(r"^(?P<p>" + PROV + r")?(?P<c>[가-힣]{1,4}(?:시|군))?(?P<g>[가-힣]{1,4}(?:구|읍|면))?"
-                   r"(?P<r>[가-힣0-9.·]{1,12}?(?:로|길|동|리))(?P<n>\d[\d-]*)?$")
-
-# 도로 이름 끝 글자까지 틀린 경우 ('북성료25') — 시·도나 시·군이 앞에 있고 번호가 붙어 있을 때만
-GLUED2 = re.compile(r"^(?P<p>" + PROV + r")?(?P<c>[가-힣]{1,4}(?:시|군))?(?P<g>[가-힣]{1,4}(?:구|읍|면))?"
-                    r"(?P<r>[가-힣][가-힣0-9]{1,11}?)(?P<n>\d[\d-]*)$")
-
-
-ROADNUM = re.compile(r"^(?P<r>[가-힣0-9.·]{1,14}?(?:로|길))(?P<n>\d[\d-]*)$")
-AREA_END = re.compile(r"^[가-힣]{1,8}(?:특별시|광역시|특별자치시|특별자치도|도|시|군|구|읍|면)$")
-
 
 def space_address(addr):
-    """'경남밀양시북성로25' 처럼 붙여 쓴 주소를 '경남 밀양시 북성로 25' 로 띄어 씁니다 (우체국 검색이 되도록).
-    앞에 이미 시·군·구가 따로 적혀 있으면 도로 이름(사강시장길, 미시령로, 달구벌대로)은 자르지 않고
-    '장터1길17-12' 처럼 도로+번호만 띄웁니다."""
-    out = []
-    for w in addr.split():
-        has_area = any(AREA_END.match(x) for x in out)
-        if has_area:
-            m = ROADNUM.match(w) or re.match(r"^(?P<r>[가-힣0-9]{1,8}(?:동|리|가))(?P<n>(?:산)?\d[\d-]*)$", w)
-            if m and len(w) >= 4:
-                out.extend([m.group("r"), m.group("n")])
-            else:
-                out.append(w)
-            continue
-        m = GLUED.match(w)
-        parts = [m.group(k) for k in ("p", "c", "g", "r", "n")] if m else []
-        road_num = m and m.group("n") and re.search(r"(로|길)$", m.group("r") or "")  # '장터1길17-12' → '장터1길 17-12'
-        if m and (sum(1 for x in parts[:3] if x) >= 1 or road_num) and len(w) >= 4:
-            out.extend(x for x in parts if x)
-            continue
-        m = GLUED2.match(w)
-        if m and (m.group("p") or m.group("c")) and len(w) >= 5:
-            out.extend(x for x in (m.group(k) for k in ("p", "c", "g", "r", "n")) if x)
-        else:
-            out.append(w)
-    return " ".join(out)
+    """붙여 쓴 주소를 띄어 씁니다 (spacing.py)."""
+    return spacing.space(addr)
 
 
 def missing(order):
@@ -308,8 +286,30 @@ def clean(text):
     return re.sub(r"[\u200b-\u200d\u2060\ufeff]", "", text)
 
 
+CODE_LINE = re.compile(r"^\s*[A-Za-z]{1,2}\d{1,4}\s*(?:/\s*\d*)?\s*$")  # 'K5/', 'K4/0084' 만 적힌 줄 = 주문의 머리
+
+
+def split_by_code(text):
+    """'K5/' 처럼 주문 번호만 적힌 줄이 주문마다 맨 위에 있으면 그 줄부터 새 주문으로 나눕니다."""
+    lines = text.splitlines()
+    full = [l for l in lines if l.strip()]
+    if not full or (CODE_LINE.match(full[-1]) and not CODE_LINE.match(full[0])):  # 번호를 주문 끝에 적는 경우는 나누지 않음
+        return [text]
+    parts = [[]]
+    for l in lines:
+        if CODE_LINE.match(l) and find_phone("\n".join(parts[-1])):
+            parts.append([])
+        parts[-1].append(l)
+    if len(parts) > 1 and not find_phone("\n".join(parts[-1])):
+        parts[-2:] = [parts[-2] + parts[-1]]
+    return ["\n".join(p) for p in parts]
+
+
 def parse(text, products=(), default_item=""):
     text = clean(text)
+    parts = split_by_code(text)
+    if len(parts) > 1:
+        return [o for p in parts for o in parse(p, products, default_item)]
     orders = []
     chunks = []
     for chunk in split_orders(text):

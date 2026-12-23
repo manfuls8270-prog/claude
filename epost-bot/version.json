@@ -1,6 +1,6 @@
 {
-  "version": 86,
-  "note": "[접수 목록] 에서 날짜를 골라 텔레그램에 표 올리기",
+  "version": 87,
+  "note": "비슷한 주소로는 보내지 않음 (똑같은 곳만, 없으면 빨간 줄) · 붙여 쓴 주소·건물 이름 나눠 읽기 · 두 번 누르면 표와 같은 내용 · 고른 주소 기억 · 이름 없으면 '.' · 접수 목록을 보낸 내용 그대로",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
@@ -13,10 +13,12 @@
     "history.py",
     "obsidian_log.py",
     "order_parser.py",
+    "place.py",
     "record.py",
     "requirements.txt",
     "share_recording.py",
     "shortcut.py",
+    "spacing.py",
     "updater.py",
     "녹화보내기.bat",
     "녹화하기.bat",

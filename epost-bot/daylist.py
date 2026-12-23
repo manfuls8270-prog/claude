@@ -41,7 +41,7 @@ def row(o, who="", text=None):
         item = ""
     qty = str(o.get("qty") or "1")
     return {"name": o.get("name") or "", "phone": o.get("phone") or "",
-            "address": o.get("addr_orig") or o.get("address") or "", "item": item,
+            "address": o.get("addr_sent") or o.get("addr_orig") or o.get("address") or "", "item": item,
             "qty": "" if qty == "1" else qty, "weight": str(o.get("weight") or ""), "memo": o.get("memo") or "", "who": who}
 
 
@@ -105,10 +105,12 @@ def from_labels(recs):
         r = row(o, (str(o.get("source") or "").split("·", 1) + [""])[1])
         m = SPLIT.search(r["memo"])
         r["memo"] = SPLIT.sub("", r["memo"]).strip()
+        r.update(labels=1, rec=o)  # 송장 수, 원래 기록
         root = str(o.get("id") or "").rsplit("_", 1)[0]
         if m and m.group(1) and root:
             if root in at:
                 first = at[root]
+                first["labels"] += 1
                 first["weight"] = f"{_float(first['weight']) + _float(r['weight']):g}"
                 continue
             at[root] = r

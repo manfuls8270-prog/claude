@@ -355,6 +355,8 @@ class Worker(threading.Thread):
                     for o in orders:
                         if not o.get("jibun"):
                             o["jibun"] = af.lookup_jibun(o.get("address", ""), self.cfg["kakao"])
+                        if o.get("jibun") and not o.get("verified"):
+                            o["verified"] = [o["jibun"]]
                 nums = self.ep.issue(orders, self.cfg["sender"], note) or []
                 self.ui_q.put(("done", ids, nums))
             except NotReady:
@@ -542,6 +544,7 @@ class App:
             daylist.import_today(self.orders, min(self.cfg["allowed"], key=int, default=""))
         except Exception:
             traceback.print_exc()
+        self.undo_guessed()
         self._fix_old = self.reparse_missing_address()  # 예전에 주소가 메모로 간 주문 다시 읽기
         try:
             ver = json.loads((HERE / "version.json").read_text(encoding="utf-8"))["version"]
@@ -652,7 +655,7 @@ class App:
         self.tree.tag_configure("busy", background=BUSY_BG, foreground=BUSY_FG)
         self.tree.tag_configure("odd", background=CARD)
         self.tree.tag_configure("even", background=ROW2)
-        self.tree.bind("<Double-1>", lambda e: self.edit_selected(self.tree.identify_row(e.y)))
+        self.tree.bind("<Double-1>", self.on_double)
         self.tree.bind("<Delete>", lambda e: self.delete_selected())
         self.tree.bind("<Button-1>", self.on_click, add="+")
         self.tree.bind("<Control-a>", lambda e: (self.toggle_all(True), "break")[1])
@@ -877,7 +880,7 @@ class App:
         import history
         try:
             history.import_old(self.orders)
-            days = history.by_day(history.load())
+            days = history.by_day(history.fill_original(history.load(), self.orders))
         except Exception as e:
             messagebox.showerror("접수 목록", f"접수 기록을 읽지 못했어요: {e}")
             return
@@ -906,8 +909,8 @@ class App:
             t.pack(side="left", fill="both", expand=True)
             return box, t
         lbox, left = table(body, (("date", "접수일", 100), ("n", "송장", 50), ("kg", "무게", 70)), "extended")
-        rbox, right = table(body, (("time", "시각", 55), ("receipt", "접수처", 70), ("name", "받는 분", 120), ("phone", "전화번호", 115),
-                                   ("address", "주소", 300), ("item", "상품", 100), ("weight", "kg", 45)), "browse")
+        rbox, right = table(body, (("no", "번호", 42), ("name", "받는 분", 110), ("phone", "전화번호", 110), ("address", "주소 (보낸 그대로)", 280),
+                                   ("kind", "토마토 종류", 90), ("weight", "주문 무게", 65), ("labels", "송장", 45), ("memo", "메모", 110)), "browse")
         lbox.pack(side="left", fill="y", padx=(0, 14))
         rbox.pack(side="left", fill="both", expand=True)
         for d, rs in days:
@@ -920,10 +923,12 @@ class App:
         def show(*_):
             right.delete(*right.get_children())
             rows = picked()
-            for r in rows:
-                right.insert("", "end", values=[r.get(k, "") for k in ("time", "receipt", "name", "phone", "address", "item", "weight")])
-            old = " · 시각이 빈 줄은 예전 주문이라 '주문 들어온 날짜'예요" if any(r.get("note") for r in rows) else ""
-            info.config(text=f"고른 날: 송장 {len(rows)}장 · {history.kg(rows)}kg{old}" if days else
+            orders = history.orders_of(rows)
+            for i, r in enumerate(orders, 1):
+                right.insert("", "end", values=(i, r["name"], r["phone"], r["address"], r["kind"], f"{r['weight']}kg" if r["weight"] else "",
+                                                f"{r['labels']}장", daylist._extra(r)))
+            old = " · 예전 주문은 '주문 들어온 날짜'로 넣었어요" if any(r.get("note") for r in rows) else ""
+            info.config(text=f"고른 날: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg{old}" if days else
                         "아직 기록이 없어요. 지금부터 우체국에 등록되는 주문이 날짜별로 쌓여요.")
 
         def excel(rows, tag):
@@ -1133,12 +1138,15 @@ class App:
 
     # 표
     def refresh(self):
+        chosen, top = set(self.tree.selection()), self.tree.yview()[0]
         self.tree.delete(*self.tree.get_children())
         seen = set()
         for o in self.orders:  # 번호가 겹치는 주문이 있으면 고쳐서 모두 보이게
             while o.get("id") in seen or not o.get("id"):
                 o["id"] = f"{o.get('id') or time.time_ns()}_b"
             seen.add(o["id"])
+            if o.get("status") == "대기":
+                op.fill_name(o)  # 이름만 없는 주문은 '.' 으로 (빨간 줄로 빠지지 않게)
         for i, o in enumerate(self.orders):
             vals = {k: o.get(k, "") for k, _, _ in FIELDS}
             if o["status"] == "완료":
@@ -1155,6 +1163,9 @@ class App:
             chk = "☑" if o["id"] in self.checked else "☐"
             self.tree.insert("", "end", iid=o["id"], values=[chk] + [vals[k] for k, _, _ in FIELDS], tags=(tag,))
         self.fit_columns()
+        # 새 주문이 들어와 다시 그려도 보던 자리와 고른 줄을 그대로 (다른 줄을 누르게 되지 않게)
+        self.tree.selection_set([i for i in self.tree.get_children() if i in chosen])
+        self.tree.yview_moveto(top)
         w = sum(o["status"] == "대기" for o in self.orders)
         d = sum(o["status"] == "완료" for o in self.orders)
         for k, v in (("wait", w), ("done", d), ("all", len(self.orders))):
@@ -1266,6 +1277,26 @@ class App:
         ttk.Button(bar, text="취소", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="저장", style="Ink.TButton", command=ok).pack(side="right", padx=(0, 8))
         win.bind("<Return>", ok)
+
+    def undo_guessed(self):
+        """예전 버전이 비슷한 주소로 바꿔 둔 대기 주문은 보낸 주소로 되돌리고 다시 확인합니다 (다른 곳으로 가지 않게)."""
+        back = []
+        for o in self.orders:
+            if o.get("status") == "완료" or not o.get("addr_orig") or o.get("addr_confirmed") or o.get("addr_known"):
+                continue
+            o["address"] = o.pop("addr_orig")
+            for k in ("zip", "jibun", "road", "verified", "addr_guess", "addr_cands"):
+                o.pop(k, None)
+            o["addr_ok"] = False  # 다시 확인될 때까지 등록하지 않음
+            back.append(o)
+        if back:
+            self.save_orders()
+            if self.cfg.get("kakao"):
+                def work():
+                    notes = af.check_all(back, self.cfg["kakao"])
+                    self.ui_q.put(("rechecked", [f"주소를 고쳤던 대기 주문 {len(back)}건을 보낸 주소로 다시 확인했어요."] + notes))
+                threading.Thread(target=work, daemon=True).start()
+        return len(back)
 
     def reparse_missing_address(self):
         """주소 칸이 비어 있고 메모에 주소가 들어간 주문을 새 규칙으로 다시 읽습니다."""
@@ -1399,6 +1430,13 @@ class App:
             self.save_orders()
             self.refresh()
 
+    def on_double(self, e):
+        """줄을 두 번 누르면 그 줄의 주문을 엽니다. 제목줄·빈 곳·체크칸을 두 번 누른 것은 무시
+        (전에는 이때 파랗게 골라 둔 '다른' 주문이 열렸음)."""
+        row = self.tree.identify_row(e.y)
+        if row and self.tree.identify_region(e.x, e.y) == "cell" and self.tree.identify_column(e.x) != "#1":
+            self.edit_selected(row)
+
     def edit_selected(self, row=None):
         """두 번 누른 줄을 고칩니다. [고치기] 버튼은 표에서 고른(파랗게 칠한) 줄, 없으면 체크한 줄."""
         ids = [row] if row else (list(self.tree.selection()) or [i for i in self.tree.get_children() if i in self.checked])
@@ -1406,8 +1444,9 @@ class App:
         if not sel:
             return
         o = sel[0]
+        self.refresh()  # 표가 그려진 뒤에 주소 확인 등으로 바뀐 내용이 있으면 표도 같은 내용으로
         win = tk.Toplevel(self.root)
-        win.title("주문 고치기")
+        win.title(f"주문 고치기 — {o.get('name') or ''} {o.get('phone') or ''}")
         win.configure(bg=CARD, padx=16, pady=12)
         win.transient(self.root)
         win.grab_set()
@@ -1435,7 +1474,13 @@ class App:
             e.grid(row=r, column=1, padx=8, pady=4)
             ents[k] = e
 
+        shown = {k: e.get() for k, e in ents.items()}  # 창을 열 때 보여 준 내용
         r = len(EDITABLE)
+        sent = o.get("addr_sent") or o.get("addr_orig")
+        if sent and re.sub(r"\s", "", sent) != re.sub(r"\s", "", o.get("address") or ""):
+            tk.Label(win, text="보낸 주소", bg=CARD, fg=MUTE).grid(row=r, column=0, sticky="e", padx=8, pady=2)
+            tk.Label(win, text=sent, bg=CARD, fg=MUTE).grid(row=r, column=1, sticky="w", padx=8, pady=2)
+            r += 1
         cands = o.get("addr_cands") or []
         if cands:  # 주소 후보: 누르면 주소·우편번호 칸에 들어감
             tk.Label(win, text="주소 후보", bg=CARD, fg=ACCENT, font=(FONT[0], 10, "bold")).grid(row=r, column=0, sticky="ne", padx=8, pady=(10, 4))
@@ -1456,9 +1501,20 @@ class App:
 
         def ok(*_):
             before = o.get("address", "")
-            for k, e in ents.items():
-                o[k] = e.get().strip()
+            for k, e in ents.items():  # 사장님이 바꾼 칸만 저장 (창이 열린 사이 확인된 주소·우편번호를 옛 내용으로 덮지 않게)
+                if e.get() != shown[k]:
+                    o[k] = e.get().strip()
+            if o.get("address") != before and ents["zip"].get() == shown["zip"]:
+                o["zip"] = ""  # 주소를 바꿨으면 앞 주소의 우편번호는 지움
             o["addr_confirmed"] = True  # 사람이 확인했으니 주황 표시 끔
+            if o.get("address") != before:  # 똑같은 글이 다시 오면 사장님이 고른 주소를 쓰도록 기억
+                for k in ("jibun", "road", "verified"):
+                    o.pop(k, None)
+                try:
+                    import place
+                    place.remember(o.get("addr_sent"), o["address"], o.get("zip", ""))
+                except Exception:
+                    traceback.print_exc()
             if win._picked:
                 o["addr_ok"] = True
                 o.pop("addr_cands", None)
@@ -1490,7 +1546,7 @@ class App:
             return
         root = o["id"].rsplit("_", 1)[0]
         keys = ("name", "phone", "zip", "address", "item", "qty", "addr_ok", "addr_confirmed", "addr_orig",
-                "addr_guess", "addr_cands", "jibun", "road")
+                "addr_guess", "addr_cands", "addr_sent", "jibun", "road", "verified")
         for x in self.orders:
             if x is not o and x.get("box") and x["id"].rsplit("_", 1)[0] == root and x.get("status") != "완료":
                 for k in keys:

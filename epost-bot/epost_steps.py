@@ -9,6 +9,8 @@ id 의 '끝부분'으로 찾습니다.
 import re
 import time
 
+import place
+
 READY = True
 
 # ── 화면 요소 (id 끝부분) ───────────────────────────
@@ -30,7 +32,6 @@ REG_BTN = F + "btnMultiReg"                         # 등록 버튼
 Z = "retrieveCustInfoZipcd_form_"                   # 우편번호검색 창
 ZIP_QUERY = Z + "divSrch_ipbSrchAddr_input"
 ZIP_DETAIL = Z + "divRslt_ipbDetailAddr_input"
-ZIP_RESULT = Z + "divRslt_Static00"
 
 WAIT = 30_000  # 화면이 뜨기를 기다리는 최대 시간(1/1000초)
 
@@ -290,7 +291,7 @@ def split_address(addr):
     m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?![\d가-힣-])(?:\s*,?\s*(.*))?$", addr)
     if m:
         return m.group(1).strip(), (m.group(2) or "").strip()
-    m = re.match(r"(.*?(?:로|길)\d+번?길)(?:\s+(.*))?$", addr)  # '서부남로866번길 대은 빌딩' (건물번호 없음)
+    m = re.match(r"(.*?(?:로|길)\d+번?길)(?:\s+(.*))?$", addr)  # '가나로12번길 행복 빌딩' (건물번호 없음)
     if m:
         return m.group(1).strip(), (m.group(2) or "").strip()
     m = re.match(r"(.*?\d+(?:-\d+)?(?:번지)?)(?![\d가-힣])(?:\s*,?\s*(.*))?$", addr)  # 지번 주소
@@ -307,7 +308,7 @@ def search_queries(base, jibun="", detail=""):
     우체국 검색 방법:  도로명+건물번호(원화로 123) / 건물명(나주시 OO아파트) / 읍·면·동·리+지번(어진동 307-19) / 사서함
     순서(기본은 도로명): '원화로 123' → '원화로123' → '향남읍 원화로 123' → 다른 표기(3.1만세로→삼일만세로 …)
           → 안 되면 지번(카카오맵으로 확인한 것: '향남읍 평리 32-1', '평리 32-1') → 건물명 → 지번 본번('평리 32') → 전체 주소"""
-    # '비산7동 1840-1' 처럼 행정동(숫자 붙은 동)으로 적은 지번은 법정동 '비산동' 으로도 찾음
+    # '행복7동 123-4' 처럼 행정동(숫자 붙은 동)으로 적은 지번은 법정동 '행복동' 으로도 찾음
     if not jibun:
         m7 = re.search(r"(\S+?)\d+동(?=\s+(?:산)?\d)", base)
         if m7:
@@ -339,6 +340,9 @@ def search_queries(base, jibun="", detail=""):
                 qs.append("".join([n] + tail))           # 원화로123   (녹화 때 형태)
                 if area:
                     qs.append(" ".join(area + [n] + tail))  # 향남읍 원화로 123 (같은 이름 도로가 여러 곳일 때 좁히기)
+                town = [w for w in words[:i] if re.search(r"(시|군|구)$", w)][-1:]
+                if town and town != area:
+                    qs.append(" ".join(town + [n] + tail))  # 화성시 원화로 123
     # ② 도로명으로 안 되면 지번 (카카오맵으로 확인한 지번: '향남읍 평리 32-1' → '평리 32-1')
     for src in (jibun, base):
         ws = (src or "").split()
@@ -350,6 +354,9 @@ def search_queries(base, jibun="", detail=""):
             if k >= 1 and re.search(r"(읍|면)$", ws[k - 1]):
                 qs.append(" ".join(ws[k - 1:k + 2]))
             qs.append(" ".join(ws[k:k + 2]))
+            town = [w for w in ws[:k] if re.search(r"(시|군|구)$", w)][-1:]
+            if town:
+                qs.append(" ".join(town + ws[k:k + 2]))  # 서구 행복동 123-4
             if "-" in ws[k + 1]:  # 그래도 안 되면 본번만 ('평리 32-1' → '평리 32')
                 later.append(" ".join(ws[k:k + 1] + [ws[k + 1].split("-")[0]]))
     # 건물명 ('경주시 OO아파트')
@@ -410,89 +417,66 @@ def addr_value(page):
         return ""
 
 
-def key_word(base):
-    """주소가 제대로 들어갔는지 확인할 때 쓰는 낱말 (예: '자천6길')."""
-    words = base.split()
-    road = [w for w in words if re.search(r"(로|길|대로)$", w) or re.search(r"(로|길)\d", w)]
-    if road:
-        return re.sub(r"\d+$", "", road[-1]) if re.search(r"(로|길)\d+$", road[-1]) else road[-1]
-    dong = [w for w in words if re.search(r"(리|동|가)$", w)]
-    return dong[-1] if dong else ""
-
-
-def fill_address(page, address, alts=(), jibun=""):
-    """주소를 넣습니다. 우체국 검색에서 안 나오면 카카오가 찾아 둔 다른 후보 주소(alts)로도 검색해 봅니다."""
+def fill_address(page, address, verified=()):
+    """주소를 넣습니다. 보낸 주소(또는 카카오로 '같은 곳' 임을 확인한 도로명·지번 verified)와 시·구·이름·번호가
+    모두 같은 검색 결과만 고르고, 없으면 등록하지 않습니다. 비슷한 주소로는 절대 보내지 않습니다."""
     base, detail = split_address(address)
-    bases = [base]
-    for a in alts or ():
-        b, _ = split_address(a)
-        if b and b not in bases:
-            bases.append(b)
-    before = addr_value(page)
-    base, query = fill_address_popup(page, bases, detail, jibun)
+    wants = [b for b in [base] + list(verified or ()) if b]
+    strict = [b for b in wants if b in (verified or ()) or place.has_town(b)]  # 시·군·구가 없는 글만으로는 고르지 않음
+    if not strict:
+        raise RuntimeError(f"시·군·구가 없어 주소를 확인할 수 없어요: {base}")
+    row = fill_address_popup(page, wants, strict, detail)
     after = addr_value(page)
-    # 확인 낱말: 실제로 찾은 검색어의 도로/동·리 이름 (지번으로 찾았으면 '평리' 같은 것)
-    base_keys = [k for k in (key_word(query), key_word(base)) if k]  # 지번으로 찾아도 화면엔 도로명이 들어갈 수 있음
-
-    def has_key(text):
-        if not base_keys:
-            return True
-        t = re.sub(r"[\s.·]", "", text)
-        keys = list(base_keys)
-        try:
-            from address_fix import road_variants
-            for k in base_keys:
-                keys += road_variants(k)
-        except Exception:
-            pass
-        return any(re.sub(r"[.·]", "", k) in t for k in keys)
-    if not after or (after == before and before) or not has_key(after):
-        raise RuntimeError(f"주소가 제대로 들어가지 않았어요: {base}")
+    if not value_ok(after, strict, row):
+        raise RuntimeError(f"주소가 제대로 들어가지 않았어요: {base} (우체국 칸: {after or '비어 있음'})")
 
 
-def click_result(page, query, hints=""):
-    """검색 결과 목록에서 주소 줄을 누릅니다 (도로명+건물번호가 들어 있는 줄).
-    같은 도로명이 여러 도시에 있으면(예: 북성로 25 → 밀양·창원·경주) 주문 주소의 시·군·구·동이 든 줄을 고릅니다."""
-    win = page.locator('[id*="retrieveCustInfoZipcd_form"]').first
-    words = query.split()
-    road = next((w for w in words if re.search(r"(로|길)$", w) or re.search(r"(로|길)\d", w)), "")
-    if not road:  # 지번 검색 ('향남읍 평리 32-1') → '평리' + '32-1'
-        road = next((w for w in reversed(words) if re.search(r"(동|리|가)$", w)), "")
-    m = re.match(r"(.*?(?:로|길))(\d[\d-]*)$", road)  # '자천6길14' 처럼 붙여 쓴 경우
-    if m:
-        road, num = m.group(1), m.group(2)
-    else:
-        num = next((w for w in words[words.index(road) + 1:] if re.match(r"\d", w)), "") if road in words else ""
-    if road:
-        pat = re.escape(road) + (r"\s*" + re.escape(num) + r"(?![\d-])" if num else "")
-        # 주문 주소에서 지역 낱말(밀양시, 내이동 …): 시·군·구·읍·면·동·리, '밀양' 처럼 끝 글자 뺀 것도
-        region = []
-        for w in (hints or "").split():
-            if re.fullmatch(r"[가-힣]{2,6}(시|군|구|읍|면|동|리)", w) and w not in region:
-                region.append(w)
-        try:
-            hit = page.locator('[id*="retrieveCustInfoZipcd_form"]').get_by_text(re.compile(pat))
-            rows = []
-            for k in range(min(hit.count(), 20)):
-                h = hit.nth(k)
-                tag = h.evaluate("e => e.tagName").lower()
-                if tag in ("input", "textarea") or not h.is_visible():
-                    continue
-                txt = h.inner_text(timeout=1000)
-                score = sum(2 if r in txt else (1 if r[:-1] in txt else 0) for r in region)
-                rows.append((score, k, h))
-            if rows:
-                rows.sort(key=lambda x: (-x[0], x[1]))
-                rows[0][2].click(timeout=3000)
-                page.wait_for_timeout(500)
-                return True
-        except Exception:
-            pass
-    try:  # 못 찾으면 녹화 때 누른 자리
-        el(page, ZIP_RESULT).click(timeout=3000)
+def value_ok(value, wants, row):
+    """주소 칸에 들어간 글이 고른 줄과 같은 곳인지. 칸에는 도로명이나 지번 중 하나만 들어갈 수 있음"""
+    if any(place.same_place(w, value) for w in wants):
         return True
-    except Exception:
-        return False
+    # 고른 줄 '대구광역시 서구 행복동 123-4 (중앙대로 56-7)' 의 괄호 속 도로명(또는 지번)
+    town = [w for w in re.sub(r"\(.*", "", row).split() if re.search(r"(시|도|군|구|읍|면)$", w) and not re.search(r"\d", w)]
+    alts = [" ".join(town + [n, x]) for n, x in re.findall(r"([가-힣0-9.·]+(?:로|길|동|리|가))\s*(\d+(?:-\d+)?)(?![\d~-])", row)]
+    return any(place.same_place(a, value) for a in alts)
+
+
+def find_row(page, wants):
+    """검색 결과에서 wants 와 똑같은 곳인 줄: (누를 칸, 줄의 글). 없으면 (None, '').
+    범위 줄('1825~1864')이나 다른 도시의 같은 동네는 고르지 않습니다."""
+    win = page.locator('[id*="retrieveCustInfoZipcd_form"]')
+    got = {}
+    for want in wants:
+        ws = place.words(want)  # '완산6길29' 처럼 붙여 쓴 것도 나눔
+        if len(ws) < 2:
+            continue
+        num = re.escape(re.sub(r"번지$|^산", "", ws[-1]))
+        hit = win.get_by_text(re.compile(r"(?<![\d~-])" + num + r"(?![\d~-])"))
+        for k in range(min(hit.count(), 60)):
+            h = hit.nth(k)
+            try:
+                if h.evaluate("e => e.tagName").lower() in ("input", "textarea") or not h.is_visible():
+                    continue
+                # 주소가 여러 칸으로 나뉘어 있을 수 있어 바깥 칸까지 (한 줄 길이를 넘으면 멈춤)
+                texts = h.evaluate("""e => { const out = []; for (let n = e, i = 0; n && i < 4; n = n.parentElement, i++) {
+                    const t = (n.innerText || '').trim(); if (t.length > 120) break; out.push(t); } return out; }""")
+            except Exception:
+                continue
+            for t in texts:
+                if "~" not in t and place.same_place(want, t):
+                    got.setdefault(" ".join(place.words(t)), (h, " ".join(t.split())))
+                    break
+        if got:
+            break
+    if not got:
+        return None, ""
+    # 같은 번지에 건물(도로명)이 여럿이면 확인된 도로명까지 맞는 줄로. 그래도 서로 다른 곳이 남으면 고르지 않음
+    match = lambda t: sum(place.same_place(w, t) for w in wants)
+    best = max(match(t) for _, t in got.values())
+    top = [(h, t) for h, t in got.values() if match(t) == best]
+    where = lambda t: (next((w for w in place.words(t) if not re.fullmatch(r"[\d-]+", w)), ""),
+                       tuple(sorted(set(re.findall(r"[가-힣0-9.·]+(?:로|길)\s*\d+(?:-\d+)?(?![\d-])", t)))))
+    return top[0] if len({where(t) for _, t in top}) == 1 else (None, "")
 
 
 def _value(box):
@@ -518,41 +502,37 @@ def detail_text(current, detail, hints=""):
     return (paren + " " + " ".join(rest)).strip()
 
 
-def fill_address_popup(page, bases, detail, jibun=""):
-    """bases: 검색해 볼 기본 주소들(정확한 것부터). 찾은 기본 주소를 돌려줍니다."""
-    if isinstance(bases, str):
-        bases = [bases]
+def fill_address_popup(page, bases, wants, detail):
+    """주소 뒷부분을 짧게 나눠 차례로 검색하고, wants 와 똑같은 줄이 나오면 누릅니다. 누른 줄의 글을 돌려줍니다."""
     el(page, CUST_ADDR).click()
     el(page, ZIP_BTN).get_by_text("우편번호검색").click()
     q = el(page, ZIP_QUERY)
     q.wait_for(state="visible", timeout=WAIT)
-    found, backup = None, None
-    for base in bases:
-        for query in search_queries(base, jibun if base == bases[0] else "", detail):
-            q.click()
-            q.fill(query)
-            q.press("Enter")
-            n = wait_result(page)
-            if n == 1 or n is None:  # 딱 하나 찾음 (또는 건수를 알 수 없음)
-                found = (base, query)
-                break
-            if n and n > 1 and not backup:  # 여러 개 → 더 좁은 검색을 해 보고, 없으면 이걸로
-                backup = (base, query)
-        if found:
-            break
-    if not found and backup:
-        found = backup
+    row = ""
+    queries = list(dict.fromkeys(x for b in bases for x in search_queries(b, "", detail)))
+    for query in queries:
         q.click()
-        q.fill(backup[1])
+        q.fill(query)
         q.press("Enter")
-        wait_result(page)
-    if not found:
-        raise RuntimeError(f"주소를 찾지 못했어요: {bases[0]}")
-    base, query = found
-    click_result(page, query, " ".join([base, jibun or ""]))  # 검색된 주소 줄을 누름
+        n = wait_result(page)
+        if n == 0:
+            continue
+        for _ in range(4):  # 목록이 다 그려질 때까지 잠깐
+            cell, row = find_row(page, wants)
+            if row:
+                break
+            page.wait_for_timeout(400)
+        if row:
+            cell.click(timeout=3000)
+            page.wait_for_timeout(500)
+            log_step(f"우편번호검색 '{query}' → {row}")
+            break
+    if not row:
+        log_step("우편번호검색에서 똑같은 주소 없음: " + " / ".join(queries))
+        raise RuntimeError(f"우체국에서 똑같은 주소를 찾지 못해 등록하지 않았어요: {bases[0]}")
     d = el(page, ZIP_DETAIL)
     d.dblclick()
-    d.fill(detail_text(_value(d), detail, " ".join([base, jibun or "", query])))
+    d.fill(detail_text(_value(d), detail, " ".join(bases)))
     page.wait_for_timeout(300)
     # 우편번호검색 창 아래 [완료] 를 눌러 주소를 확정 (실제 화면 2026-12-18 캡처)
     win = page.locator('[id*="retrieveCustInfoZipcd_form"]')
@@ -575,7 +555,7 @@ def fill_address_popup(page, bases, detail, jibun=""):
             page.wait_for_timeout(800)
         except Exception:
             pass
-    return base, query
+    return row
 
 
 def set_combo(page, key, text):
@@ -711,8 +691,7 @@ def fill_one(page, o, default_kg="", receipt=""):
     log_step("주문인 이름")
     type_into(page, CUST_NAME, plain_name(o["name"]))
     log_step("주소 (우편번호검색)")
-    alts = ([o["road"]] if o.get("road") else []) + [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
-    fill_address(page, o["address"], alts, o.get("jibun", ""))  # 보내 준 주소 먼저, 안 되면 도로명
+    fill_address(page, o["address"], o.get("verified") or [])  # 보내 준 주소 먼저, 안 되면 '같은 곳' 으로 확인된 도로명·지번
     log_step("주문인 전화")
     if not fill_phones(page, o["phone"], "Div01"):  # 주문인 전화번호(+이동통신)
         if not type_phone(page, el(page, CUST_PHONE), o["phone"]):
@@ -918,7 +897,12 @@ def grid_texts(page, grid="safaf001k06_form_grd"):
 def ensure_receiver_row(page, o):
     """아래 '수취인정보' 목록에 받는 분 줄이 떠야 [등록] 이 됩니다. 없으면 '주문인·수취인 추가' 를 누릅니다."""
     name = plain_name(o.get("name")).strip()  # 칸에 넣은 글자(성조 뺀 것) 그대로 찾아야 함
-    if not name or any(name in t for t in grid_texts(page)):
+    if name == ".":  # 이름 없는 주문: 점은 다른 글에도 들어 있으므로 칸이 딱 '.' 이거나 전화번호가 있는 줄을 찾음
+        tel = re.sub(r"\D", "", o.get("phone") or "")
+        found = lambda ts: any("." in t.split() or (tel and tel in re.sub(r"\D", "", t)) for t in ts)
+    else:
+        found = lambda ts: any(name in t for t in ts)
+    if not name or found(grid_texts(page)):
         return True
     clicked = False
     for pat in (r"주문인.{0,3}수취인\s*추가", r"수취인\s*추가"):
@@ -935,7 +919,7 @@ def ensure_receiver_row(page, o):
             break
     page.wait_for_timeout(1200)
     rows = grid_texts(page)
-    if any(name in t for t in rows):
+    if found(rows):
         return True
     if clicked and not any(t.strip() for t in rows):
         log_step("수취인 목록을 읽지 못함 (단추는 누름) → 계속 진행")
