@@ -221,7 +221,17 @@ def open_form(page):
     page.wait_for_timeout(1500)  # 등록 뒤 알림·창 닫힘이 끝나기를 기다림
     if visible(page, CUST_NAME, 1000):
         return
-    for attempt in range(2):
+    for attempt in range(3):
+        clear_popups(page)  # 앞 주문에서 남은 알림창·검색창이 가리고 있으면 닫음
+        if attempt == 2:  # 그래도 안 열리면 화면을 새로 고침
+            log_step("개별등록 창이 안 열려 화면을 새로 고침")
+            try:
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_timeout(4000)
+                el(page, TOP_MENU).get_by_text("계약소포").click(timeout=10000)
+                page.wait_for_timeout(2500)
+            except Exception:
+                pass
         # ① 신청정보등록 목록 위의 [개별등록] 단추 (보이는 것)
         try:
             bs = page.get_by_text("개별등록", exact=True)
@@ -242,13 +252,40 @@ def open_form(page):
     el(page, CUST_NAME).wait_for(state="visible", timeout=WAIT)
 
 
+def clear_popups(page):
+    """화면을 가리는 알림창(확인)·검색창을 닫습니다."""
+    for _ in range(3):
+        hit = False
+        try:
+            page.keyboard.press("Escape")
+        except Exception:
+            pass
+        for word in ("확인", "닫기"):
+            try:
+                bs = page.get_by_text(word, exact=True)
+                for k in range(bs.count() - 1, -1, -1):
+                    b = bs.nth(k)
+                    if b.is_visible():
+                        b.click(timeout=2000)
+                        page.wait_for_timeout(500)
+                        hit = True
+                        break
+            except Exception:
+                pass
+        if not hit:
+            return
+
+
 def split_address(addr):
     """'경북 영천시 화북면 자천6길 14 101동' → ('경북 영천시 화북면 자천6길 14', '101동')"""
     addr = re.sub(r"\s+", " ", addr).strip()
-    m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?:\s*,?\s*(.*))?$", addr)
+    m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?![\d가-힣-])(?:\s*,?\s*(.*))?$", addr)
     if m:
         return m.group(1).strip(), (m.group(2) or "").strip()
-    m = re.match(r"(.*?\d+(?:-\d+)?(?:번지)?)(?:\s*,?\s*(.*))?$", addr)  # 지번 주소
+    m = re.match(r"(.*?(?:로|길)\d+번?길)(?:\s+(.*))?$", addr)  # '서부남로866번길 대은 빌딩' (건물번호 없음)
+    if m:
+        return m.group(1).strip(), (m.group(2) or "").strip()
+    m = re.match(r"(.*?\d+(?:-\d+)?(?:번지)?)(?![\d가-힣])(?:\s*,?\s*(.*))?$", addr)  # 지번 주소
     if m:
         return m.group(1).strip(), (m.group(2) or "").strip()
     return addr, ""
@@ -1093,8 +1130,8 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
             dump_form(page, f"{o.get('name', '')} (문제: {e})")
             notify(f"❌ {tag} 입력 중 문제: {e}")
             results.append(None)
-            try:
-                page.keyboard.press("Escape")  # 열려 있는 검색 창 닫기
-            except Exception:
-                pass
+            # 반쯤 입력된 창을 닫고 다음 주문은 새 창에서 (남은 내용이 섞이지 않게)
+            clear_popups(page)
+            close_form(page)
+            clear_popups(page)
     return results

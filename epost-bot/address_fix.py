@@ -88,7 +88,13 @@ def split_base(addr):
         if i >= 2 and re.fullmatch(r"(산\s?)?\d+(-\d+)?(번지)?,?", w):
             return " ".join(words[:i + 1]).rstrip(","), " ".join(words[i + 1:]).strip(" ,")
     m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?![\d가-힣-])(?:\s*,?\s*(.*))?$", addr)
-    return (m.group(1).strip(), (m.group(2) or "").strip()) if m else (addr, "")
+    if m:
+        return m.group(1).strip(), (m.group(2) or "").strip()
+    # 건물번호가 없으면 도로 이름(…로/…길/…번길)까지를 기본 주소로: '서부남로866번길 대은 빌딩' → 상세 '대은 빌딩'
+    for i in range(len(words) - 1, 1, -1):
+        if re.search(r"(로|길)$", words[i]):
+            return " ".join(words[:i + 1]), " ".join(words[i + 1:])
+    return addr, ""
 
 
 def _num(a):
