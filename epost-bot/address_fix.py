@@ -443,6 +443,26 @@ def tidy(addr):
     return re.sub(r"\s+", " ", a).strip()
 
 
+def _not_a_side_road(base, cands, key):
+    """건물번호에 '번길' 을 잘못 붙인 주소면 바른 주소('가나로 12')를, 아니면 ''.
+    같은 시·군·구에 '가나로 12' 가 실제로 있고 '가나로12번길' 이라는 길은 없을 때만 (있으면 어느 쪽인지 알 수 없음)."""
+    m = re.match(r"^(.*\S\s+)(\S+?(?:로|길))(\d+)번?길$", base)
+    if not m:
+        return ""
+    fixed, side = f"{m.group(1)}{m.group(2)} {m.group(3)}", re.compile(re.escape(m.group(2)) + r"\s*" + m.group(3) + r"번?길")
+    if not place.has_town(fixed) or not any(place.same_place(fixed, r) for r, j, z in cands):
+        return ""
+    try:
+        docs = _get("address", key, query=base, size=10) + _get("address", key, query=base + " 1", analyze_type="similar", size=10) \
+            + _get("keyword", key, query=base, size=15)
+    except Exception:
+        return ""
+    names = [r for r, j, z in cands]
+    for d in docs:
+        names += [(d.get("road_address") or {}).get("address_name", ""), d.get("road_address_name", ""), d.get("address_name", "")]
+    return "" if any(side.search(n or "") for n in names) else fixed
+
+
 def check(order, key):
     """주문 1건의 주소를 확인합니다. 결과 설명(문자열)을 돌려주고, order 를 고칩니다.
 
@@ -515,6 +535,10 @@ def check(order, key):
         return f"⚠️ {why}: {base}{more}"
 
     if not _num(base):
+        new = _not_a_side_road(base, cands, key)
+        if new:  # '가나로12번길 행복빌딩' = '가나로 12 행복빌딩' (그런 번길은 없고 12번 건물은 있음)
+            order["address"] = new + tail
+            return check(order, key)
         return block("건물번호가 없어요" if re.search(r"(로|길)$", base) else "주소를 찾지 못했어요")
     hits, zips = {}, {}  # 지번(없으면 도로명) → 그곳의 도로명들
     for r, j, z in cands:

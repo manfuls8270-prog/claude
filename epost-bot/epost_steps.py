@@ -300,14 +300,14 @@ def split_address(addr):
     return addr, ""
 
 
-BUILDING = re.compile(r"\S*(아파트|빌라|맨션|오피스텔|빌딩|타워|하이츠|캐슬|타운|주택|상가|프라자|플라자|센터)\S*")
 
 
 def search_queries(base, jibun="", detail=""):
     """우체국 우편번호 검색에 넣어 볼 글자들. 전체 주소를 넣으면 검색이 안 되므로 주소 뒷부분부터.
-    우체국 검색 방법:  도로명+건물번호(원화로 123) / 건물명(나주시 OO아파트) / 읍·면·동·리+지번(어진동 307-19) / 사서함
+    우체국 검색 방법:  도로명+건물번호(원화로 123) / 읍·면·동·리+지번(어진동 307-19) / 사서함
     순서(기본은 도로명): '원화로 123' → '원화로123' → '향남읍 원화로 123' → 다른 표기(3.1만세로→삼일만세로 …)
-          → 안 되면 지번(카카오맵으로 확인한 것: '향남읍 평리 32-1', '평리 32-1') → 건물명 → 지번 본번('평리 32') → 전체 주소"""
+          → 안 되면 지번(카카오맵으로 확인한 것: '향남읍 평리 32-1', '평리 32-1') → 지번 본번('평리 32') → 전체 주소
+    건물 이름만으로는 우체국에서 주소가 잘 나오지 않아 검색하지 않고, 건물 이름은 상세주소 칸에만 넣음."""
     # '행복7동 123-4' 처럼 행정동(숫자 붙은 동)으로 적은 지번은 법정동 '행복동' 으로도 찾음
     if not jibun:
         m7 = re.search(r"(\S+?)\d+동(?=\s+(?:산)?\d)", base)
@@ -359,13 +359,6 @@ def search_queries(base, jibun="", detail=""):
                 qs.append(" ".join(town + ws[k:k + 2]))  # 서구 행복동 123-4
             if "-" in ws[k + 1]:  # 그래도 안 되면 본번만 ('평리 32-1' → '평리 32')
                 later.append(" ".join(ws[k:k + 1] + [ws[k + 1].split("-")[0]]))
-    # 건물명 ('경주시 OO아파트')
-    for src in (base, detail):
-        m = BUILDING.search(src or "")
-        if m and not re.match(r"\d", m.group(0)):
-            city = next((w for w in words if re.search(r"(시|군)$", w) and not re.search(r"(특별시|광역시)$", w)), "")
-            qs.append(f"{city} {m.group(0)}".strip())
-            qs.append(m.group(0))
     # 사서함
     m = re.search(r"(\S+사서함)\s*(\d+)", base)
     if m:
