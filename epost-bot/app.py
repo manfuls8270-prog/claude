@@ -25,6 +25,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 import address_fix as af
+import daylist
 import order_parser as op
 
 HERE = Path(__file__).resolve().parent
@@ -123,29 +124,6 @@ def load_config():
 
 
 # ───────────────────────── 텔레그램 ─────────────────────────
-def order_table(orders, box_max=0):
-    """텔레그램 답장: 주문을 한 줄씩 짧게 (문제 있는 것만 ⚠️ 표시)."""
-    lines = [f"📦 주문 {len(orders)}건"]
-    for i, o in enumerate(orders, 1):
-        try:
-            w = float(str(o.get("weight") or 0))
-        except ValueError:
-            w = 0
-        n = int(-(-w // box_max)) if box_max and w > box_max else 1
-        addr = o.get("address") or "주소 없음"
-        if len(addr) > 28:
-            addr = addr[:27] + "…"
-        kg = f"{w:g}kg" if w else ""
-        line = f"{i}. {o.get('name') or '이름없음'} · {addr} · {kg}" + (f" (송장 {n}장)" if n > 1 else "")
-        miss = op.missing(o)
-        if miss:
-            line += f"\n   ⚠️ {', '.join(miss)}"
-        elif o.get("addr_orig") and not o.get("addr_confirmed"):
-            line += "\n   ✏️ 주소 고침 — 확인"
-        lines.append(line)
-    return "\n".join(lines)
-
-
 class Telegram(threading.Thread):
     """텔레그램 봇. 받은 글을 ui_q 로 넘기고, 알림을 보냅니다."""
 
@@ -164,7 +142,8 @@ class Telegram(threading.Thread):
             lst = self.pending[cid]
             if lst and (force or len(lst) >= self.BATCH_N or time.time() - self.last_in.get(cid, 0) >= self.BATCH_WAIT):
                 self.pending[cid] = []
-                self.send(cid, order_table(lst, self.cfg.get("box_max") or 0))
+                for day in sorted({o["day"] for o in lst}):  # 보통 오늘 하루 (자정을 넘기면 날짜별로)
+                    self.send_list(cid, day, sum(o["day"] == day for o in lst))
                 for o in lst:
                     if o.get("addr_cands") and not o.get("addr_ok"):
                         self.ask_address(cid, o)
@@ -179,6 +158,36 @@ class Telegram(threading.Thread):
             self.call("sendMessage", chat_id=chat_id, text=text[:4000])
         except Exception:
             pass
+
+    def send_list(self, cid, day=None, new=0):
+        """그날 받은 주문 전체를 번호 붙인 표 그림으로 보냅니다 (그림이 안 되면 글로). new = 방금 들어온 건수"""
+        day = day or daylist.today()
+        try:
+            rows = daylist.get(cid, day)
+        except Exception as e:
+            self.send(cid, f"주문 목록을 읽지 못했어요: {e}")
+            return
+        if not rows:
+            self.send(cid, "오늘 받은 주문이 아직 없어요.")
+            return
+        new_from = len(rows) - new if new else None
+        sent = 0
+        try:
+            import requests
+            pics = daylist.as_images(rows, day, new_from)
+            for pic in pics:
+                r = requests.post(self.api + "sendPhoto", data={"chat_id": cid, "caption": "📋 " + daylist.title(rows, day)},
+                                  files={"photo": ("list.png", pic, "image/png")}, timeout=60).json()
+                if not r.get("ok"):
+                    raise RuntimeError(r.get("description", ""))
+                sent += 1
+        except Exception:
+            if not sent:
+                text = daylist.as_text(rows, day)
+                while text:  # 텔레그램 글자 수 제한(4096)에 맞춰 줄 단위로 나눔
+                    cut = len(text) if len(text) <= 3900 else (text.rfind("\n", 0, 3900) if "\n" in text[1:3900] else 3900)
+                    self.send(cid, text[:cut])
+                    text = text[cut:].lstrip("\n")
 
     def notify_all(self, text):
         for cid in self.allowed:
@@ -229,10 +238,17 @@ class Telegram(threading.Thread):
         cmd = cmd.replace(" ", "").lower()
         if cmd in ("/start", "/help", "도움말"):
             self.send(cid, "주문 글을 그대로 보내 주세요. 여러 건은 빈 줄로 구분해요.\n"
-                           "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기")
+                           "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기\n"
+                           "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기")
         elif cmd in ("/print", "출력", "/출력", "송장출력"):
             self.flush(force=True)  # 모아 둔 목록 먼저 보내고 출력
             self.ui_q.put(("print", cid))
+        elif cmd in ("/list", "목록", "/목록", "오늘목록", "주문목록"):
+            if self.pending.get(cid):
+                self.last_in[cid] = 0
+                self.flush()
+            else:
+                self.send_list(cid)
         elif cmd in ("/status", "현황", "/현황"):
             self.ui_q.put(("status_req", cid))
         else:
@@ -247,11 +263,17 @@ class Telegram(threading.Thread):
             for o in orders:
                 o["id"] = f"{time.time_ns()}"
                 time.sleep(0.001)
-            notes = af.check_all(orders, self.cfg.get("kakao"))
+            asis = [dict(o) for o in orders]  # 주소를 고치거나 상자로 나누기 전, 보낸 내용 그대로
+            af.check_all(orders, self.cfg.get("kakao"))
             who = msg.get("from") or {}
             name = (who.get("first_name", "") + " " + who.get("last_name", "")).strip() or who.get("username", "")
             self.ui_q.put(("add", orders, f"텔레그램·{name}" if group and name else "텔레그램"))
-            self.pending.setdefault(cid, []).extend(orders)  # 바로 답하지 않고 모았다가 목록으로
+            day = daylist.today()
+            try:
+                daylist.add(cid, [daylist.row(o, name, text) for o in asis], day)
+            except Exception:
+                traceback.print_exc()
+            self.pending.setdefault(cid, []).extend(dict(o, day=day) for o in orders)  # 바로 답하지 않고 모았다가 목록으로
             self.last_in[cid] = time.time()
             self.flush()
 
@@ -486,6 +508,10 @@ class App:
         af.NAVER = self.cfg.get("naver") or ("", "")
         self.ui_q = queue.Queue()
         self.orders = self.load_orders()
+        try:  # 오늘 이미 받은 텔레그램 주문도 '오늘 목록' 에 (처음 한 번, 단체방 우선)
+            daylist.import_today(self.orders, min(self.cfg["allowed"], key=int, default=""))
+        except Exception:
+            traceback.print_exc()
         self._fix_old = self.reparse_missing_address()  # 예전에 주소가 메모로 간 주문 다시 읽기
         try:
             ver = json.loads((HERE / "version.json").read_text(encoding="utf-8"))["version"]
