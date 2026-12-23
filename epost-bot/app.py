@@ -60,6 +60,13 @@ DONE_BG, DONE_FG, DONE_SW = "#ecebe7", "#9a978f", "#a8a59d"   # 회색: 완료
 
 
 # ───────────────────────── 설정 ─────────────────────────
+def _minutes(text, default=3.0):
+    try:
+        return max(0.0, float(text))
+    except ValueError:
+        return default
+
+
 def load_config():
     if not CONFIG.exists():
         shutil.copy(HERE / "config.example.ini", CONFIG)
@@ -94,6 +101,8 @@ def load_config():
     g = lambda s, k, d="": c.get(s, k, fallback=d).strip()
     return {
         "token": g("telegram", "bot_token"),
+        # 마지막 주문 뒤 몇 분 조용하면 주문 표를 보낼지 (config.ini [telegram] list_wait_min = 3)
+        "list_wait": _minutes(g("telegram", "list_wait_min", "3")) * 60,
         "allowed": set(re.findall(r"-?\d+", g("telegram", "allowed_chat_ids"))),
         "sender": {
             "name": g("sender", "name"), "phone": g("sender", "phone"),
@@ -135,12 +144,12 @@ class Telegram(threading.Thread):
         self.pending = {}   # 채팅방별로 모아 둔 주문 (여러 건을 한 번에 목록으로 보냄)
         self.last_in = {}
 
-    BATCH_N, BATCH_WAIT = 5, 60  # 5건이 모이거나 1분 동안 새 주문이 없으면 목록을 보냄
-
     def flush(self, force=False):
+        """마지막 주문 뒤 정해 둔 시간(기본 3분) 동안 새 주문이 없으면 표를 한 번 보냅니다 (복사·붙여넣기 하는 동안은 기다림)."""
+        wait = self.cfg.get("list_wait", 180)
         for cid in list(self.pending):
             lst = self.pending[cid]
-            if lst and (force or len(lst) >= self.BATCH_N or time.time() - self.last_in.get(cid, 0) >= self.BATCH_WAIT):
+            if lst and (force or time.time() - self.last_in.get(cid, 0) >= wait):
                 self.pending[cid] = []
                 for day in sorted({o["day"] for o in lst}):  # 보통 오늘 하루 (자정을 넘기면 날짜별로)
                     self.send_list(cid, day, sum(o["day"] == day for o in lst))
