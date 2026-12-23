@@ -9,7 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BASE = "https://raw.githubusercontent.com/manfuls8270-prog/claude/claude/bold-mayer-982owf/epost-bot/"
-NEVER = {".shortcut_done", "config.ini", "orders.json", "오류기록.txt", "녹화결과.py", "바로가기기록.txt", "보낼녹화내용.txt", "주소확인기록.txt", "logo.png", "logo_view.png", "옵시디언기록.json", "입력점검.txt"}
+NEVER = {".shortcut_done", "config.ini", "orders.json", "오류기록.txt", "녹화결과.py", "바로가기기록.txt", "보낼녹화내용.txt", "주소확인기록.txt", "logo.png", "logo_view.png", "옵시디언기록.json", "입력점검.txt", "접수기록.json", "문제기록.txt"}
 
 
 REPO_API = "https://api.github.com/repos/manfuls8270-prog/claude/commits/claude/bold-mayer-982owf"

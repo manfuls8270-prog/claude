@@ -1,6 +1,6 @@
 {
-  "version": 77,
-  "note": "지번으로 찾아지면 도로명으로 바꾸지 않음 (비산7동=비산동)",
+  "version": 78,
+  "note": "접수 목록(날짜별·엑셀) · 우체국이 거절한 주문을 완료로 표시하지 않음 · 베트남 이름 등록 실패 해결 · 느리면 한 번 더 시도",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
@@ -9,6 +9,7 @@
     "config.example.ini",
     "epost.py",
     "epost_steps.py",
+    "history.py",
     "obsidian_log.py",
     "order_parser.py",
     "record.py",

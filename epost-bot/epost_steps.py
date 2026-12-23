@@ -917,7 +917,7 @@ def grid_texts(page, grid="safaf001k06_form_grd"):
 
 def ensure_receiver_row(page, o):
     """아래 '수취인정보' 목록에 받는 분 줄이 떠야 [등록] 이 됩니다. 없으면 '주문인·수취인 추가' 를 누릅니다."""
-    name = (o.get("name") or "").strip()
+    name = plain_name(o.get("name")).strip()  # 칸에 넣은 글자(성조 뺀 것) 그대로 찾아야 함
     if not name or any(name in t for t in grid_texts(page)):
         return True
     clicked = False
@@ -1101,6 +1101,16 @@ def save_downloads(page, notify):
     page.on("download", on_dl)
 
 
+def rejected(msgs):
+    """[등록] 뒤 알림창 글이 '거절'이면 그 글을 돌려줍니다 (등록됐다는 글이 함께 있으면 거절 아님)."""
+    if any(re.search(r"(등록|접수|저장|처리).{0,6}(되었|됐|완료|하였|했)", m) and not re.search(r"않|못|실패", m) for m in msgs):
+        return ""
+    for m in msgs:
+        if re.search(r"필수|없습니다|않습니다|않았|못했|실패|오류|에러|초과|잘못|입력\s*(해|하)|선택\s*(해|하)|확인\s*(해|하세|하시기|바랍)", m):
+            return m
+    return ""
+
+
 def register_all(page, orders, sender, notify, confirm=True):
     """주문들을 한 건씩 입력·등록한 뒤, 마지막에 한 번에 라벨 인쇄로 넘어갑니다.
     결과: 주문마다 '' (등록) 또는 None (못 함)"""
@@ -1112,8 +1122,12 @@ def register_all(page, orders, sender, notify, confirm=True):
         notify(f"⚠️ {len(orders)}건 중 {len(failed)}건({', '.join(failed[:5])})이 등록되지 않아 [라벨인쇄] 는 하지 않았어요. "
                "고친 뒤 다시 [우체국 등록 시작] 을 누르면, 이미 등록된 건과 함께 인쇄돼요.")
     elif any(r is not None for r in results):
-        select_all_and_print(page, notify, confirm, (sender or {}).get("receipt", ""),
-                             bool((sender or {}).get("auto_print")))
+        try:
+            select_all_and_print(page, notify, confirm, (sender or {}).get("receipt", ""),
+                                 bool((sender or {}).get("auto_print")))
+        except Exception as e:  # 등록은 끝났으므로 '완료'로 두어야 함 (대기로 돌리면 두 번 접수됨)
+            log_step(f"❌ 라벨인쇄 문제: {str(e)[:300]}")
+            notify("⚠️ 등록은 모두 됐는데 [라벨인쇄] 를 누르지 못했어요. 우체국 화면에서 직접 [라벨인쇄] 를 눌러 주세요.")
     return results
 
 
@@ -1125,16 +1139,38 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
         tag = f"[{i}/{len(orders)}] {o['name']}"
         try:
             log.clear()
-            fill_one(page, o, default_kg, receipt)
+            clicked = False
+            try:
+                fill_one(page, o, default_kg, receipt)
+            except Exception as e:  # 사이트가 느려 못 넣은 것이면 창을 닫고 한 번만 다시 (아직 [등록] 전이라 두 번 접수되지 않음)
+                if "Timeout" not in str(e) or page.is_closed():
+                    raise
+                log_step(f"느려서 다시 해 봄: {str(e)[:200]}")
+                clear_popups(page)
+                close_form(page)
+                clear_popups(page)
+                log.clear()
+                fill_one(page, o, default_kg, receipt)
+            log.clear()  # 여기부터는 [등록] 에 대한 알림만
             if confirm:
                 notify(f"✍️ {tag} 입력했어요. 크롬 화면을 확인하고 [등록] 을 눌러 주세요. (15분 기다려요)")
-                if not wait_user_register(page):
+                ok = wait_user_register(page)
+                while ok and rejected(log):  # 우체국이 거절함 → 고쳐서 다시 누를 때까지
+                    notify(f"⚠️ {tag} 우체국이 등록을 받지 않았어요: {rejected(log)} — 고친 뒤 [등록] 을 다시 눌러 주세요.")
+                    log.clear()
+                    ok = wait_user_register(page)
+                if not ok:
                     notify(f"⏸ {tag} 등록을 기다리다 멈췄어요. 남은 주문은 다시 대기로 돌려요.")
                     results += [None] * (len(orders) - len(results))
                     break
             else:
+                clicked = True
                 reg_button(page).click()
                 page.wait_for_timeout(2500)
+                if rejected(log):
+                    raise RuntimeError(f"우체국이 등록을 받지 않았어요: {rejected(log)}")
+            if log:
+                log_step("등록 알림: " + " | ".join(log))
             msg = (" / 알림: " + " | ".join(log)) if log else ""
             notify(f"✅ {tag} 등록{msg}")
             results.append("")
@@ -1143,6 +1179,13 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
             dump_form(page, f"{o.get('name', '')} (문제: {e})")
             notify(f"❌ {tag} 입력 중 문제: {e}")
             results.append(None)
+            if page.is_closed():  # 크롬이 닫힘 → 남은 주문은 대기로 (다음에 누르면 새 창으로 이어서)
+                left = len(orders) - len(results)
+                notify("⏸ 크롬 창이 닫혀서 멈췄어요."
+                       + (f" {o['name']} 은(는) 우체국 목록에 이미 있는지 먼저 봐 주세요." if clicked or confirm else "")
+                       + (f" 남은 {left}건도 대기로 두었어요." if left else ""))
+                results += [None] * left
+                break
             # 반쯤 입력된 창을 닫고 다음 주문은 새 창에서 (남은 내용이 섞이지 않게)
             clear_popups(page)
             close_form(page)

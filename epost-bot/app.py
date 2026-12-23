@@ -480,6 +480,7 @@ def open_path(p):
 # ───────────────────────── 화면 ─────────────────────────
 class App:
     def __init__(self, root):
+        self.problems = []  # 이번 등록에서 생긴 문제들
         self.root = root
         self.cfg = load_config()
         af.NAVER = self.cfg.get("naver") or ("", "")
@@ -619,6 +620,7 @@ class App:
         self.up_btn = ttk.Button(bot, text="업데이트", style="Ghost.TButton", command=self.do_update)
         self.up_btn.pack(side="right", padx=8)
         ttk.Button(bot, text="엑셀 저장", style="Ghost.TButton", command=self.export).pack(side="right")
+        ttk.Button(bot, text="접수 목록", style="Ghost.TButton", command=self.history_window).pack(side="right", padx=(0, 8))
         self.status = tk.Label(root, text="준비됐어요.", bg=BAR, fg=MUTE, anchor="w", padx=36, pady=9, font=(FONT[0], 10))
         # 창이 작아져도 아래 버튼 줄이 항상 보이도록, 표보다 먼저 자리를 잡아 둡니다
         self.status.pack(fill="x", side="bottom", before=tcard)
@@ -703,6 +705,84 @@ class App:
                     self.say(f"옵시디언 기록을 못 썼어요: {e}")
                 except Exception:
                     pass
+
+    def history_window(self):
+        """우체국에 실제로 접수된 주문을 날짜별로 보고 엑셀로 저장하는 창."""
+        import history
+        try:
+            history.import_old(self.orders)
+            days = history.by_day(history.load())
+        except Exception as e:
+            messagebox.showerror("접수 목록", f"접수 기록을 읽지 못했어요: {e}")
+            return
+        win = tk.Toplevel(self.root)
+        win.title("접수 목록")
+        win.configure(bg=CARD, padx=24, pady=20)
+        win.geometry(f"{min(1180, win.winfo_screenwidth() - 60)}x{min(620, win.winfo_screenheight() - 120)}")
+        win.transient(self.root)
+        tk.Label(win, text="우체국에 접수된 주문 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
+        info = tk.Label(win, text="", bg=CARD, fg=MUTE, font=(FONT[0], 9))
+        info.pack(anchor="w", pady=(4, 12))
+        bar = tk.Frame(win, bg=CARD)
+        bar.pack(side="bottom", fill="x", pady=(14, 0))
+        body = tk.Frame(win, bg=CARD)
+        body.pack(fill="both", expand=True)
+
+        def table(parent, cols, mode):
+            box = tk.Frame(parent, bg=CARD)
+            t = ttk.Treeview(box, columns=[c[0] for c in cols], show="headings", selectmode=mode)
+            for k, label, w in cols:
+                t.heading(k, text=label)
+                t.column(k, width=w, minwidth=40, stretch=k == "address", anchor="w")
+            sb = ttk.Scrollbar(box, orient="vertical", command=t.yview)
+            t.configure(yscrollcommand=sb.set)
+            sb.pack(side="right", fill="y")
+            t.pack(side="left", fill="both", expand=True)
+            return box, t
+        lbox, left = table(body, (("date", "접수일", 100), ("n", "송장", 50), ("kg", "무게", 70)), "extended")
+        rbox, right = table(body, (("time", "시각", 55), ("receipt", "접수처", 70), ("name", "받는 분", 120), ("phone", "전화번호", 115),
+                                   ("address", "주소", 300), ("item", "상품", 100), ("weight", "kg", 45)), "browse")
+        lbox.pack(side="left", fill="y", padx=(0, 14))
+        rbox.pack(side="left", fill="both", expand=True)
+        for d, rs in days:
+            left.insert("", "end", iid=d, values=(d, f"{len(rs)}장", f"{history.kg(rs)}kg"))
+
+        def picked():
+            sel = set(left.selection())
+            return [r for d, rs in days if d in sel for r in rs]
+
+        def show(*_):
+            right.delete(*right.get_children())
+            rows = picked()
+            for r in rows:
+                right.insert("", "end", values=[r.get(k, "") for k in ("time", "receipt", "name", "phone", "address", "item", "weight")])
+            old = " · 시각이 빈 줄은 예전 주문이라 '주문 들어온 날짜'예요" if any(r.get("note") for r in rows) else ""
+            info.config(text=f"고른 날: 송장 {len(rows)}장 · {history.kg(rows)}kg{old}" if days else
+                        "아직 기록이 없어요. 지금부터 우체국에 등록되는 주문이 날짜별로 쌓여요.")
+
+        def excel(rows, tag):
+            if not rows:
+                messagebox.showinfo("접수 목록", "저장할 주문이 없어요.", parent=win)
+                return
+            try:
+                p = history.save_excel(rows, SAVE_DIR, tag)
+            except Exception as e:
+                messagebox.showerror("접수 목록", f"엑셀로 저장하지 못했어요: {e}", parent=win)
+                return
+            self.say(f"접수 목록을 엑셀로 저장했어요: {p.name}")
+            open_path(p)
+        left.bind("<<TreeviewSelect>>", show)
+        ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
+        ttk.Button(bar, text="전체 엑셀", style="Small.TButton",
+                   command=lambda: excel([r for _, rs in days for r in rs], "전체")).pack(side="right", padx=(0, 8))
+        ttk.Button(bar, text="고른 날 엑셀", style="Ink.TButton",
+                   command=lambda: excel(picked(), left.selection()[0] if len(left.selection()) == 1 else "고른날")
+                   ).pack(side="right", padx=(0, 8))
+        tk.Label(bar, text="여러 날은 Ctrl 을 누른 채 날짜를 고르세요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
+        if days:
+            left.selection_set(days[0][0])
+        show()
+        return win, left, right
 
     def obsidian_window(self):
         """옵시디언 보관함 폴더를 고르고, 오늘 기록 노트를 열 수 있는 창."""
@@ -1303,6 +1383,16 @@ class App:
         self.say(f"엑셀로 저장했어요: {p.name}")
         open_path(SAVE_DIR)
 
+    def problem(self, text):
+        """등록 중 생긴 문제를 '문제기록.txt' 에 남깁니다 (나중에 왜 멈췄는지 알 수 있게)."""
+        self.problems.append(text)
+        try:
+            p = HERE / "문제기록.txt"
+            old = p.read_text(encoding="utf-8") if p.exists() else ""
+            p.write_text((old + f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {text}\n")[-40000:], encoding="utf-8")
+        except Exception:
+            pass
+
     def say(self, text):
         self.status.config(text=f"[{datetime.now():%H:%M}] {text}")
 
@@ -1384,6 +1474,8 @@ class App:
                     self.tg.send(m[1], f"출력 대기 {w}건 · 완료 {d}건")
                 elif kind == "notify":
                     self.say(m[1])
+                    if m[1][:1] in ("❌", "⚠", "⏸"):
+                        self.problem(m[1])
                     # 진행·문제·완료 소식은 앱 화면에만. 텔레그램에는 사람이 꼭 해야 할 일(우체국 로그인)만
                     if m[1].startswith("🔐 우체국 로그인이 필요해요"):
                         self.tg_all(m[1])
@@ -1392,7 +1484,12 @@ class App:
                     byid = {o["id"]: o for o in self.orders}
                     if kind == "done":
                         nums = list(m[2]) + [None] * len(ids)
-                        ok = 0
+                        ok, taken = 0, []
+                        try:  # 접수 목록 기능이 생기기 전 완료 건을 처음 한 번 옮김
+                            import history
+                            history.import_old(self.orders)
+                        except Exception:
+                            traceback.print_exc()
                         for i, oid in enumerate(ids):
                             if oid in byid:
                                 if nums[i] is None:
@@ -1400,8 +1497,13 @@ class App:
                                 else:
                                     byid[oid].update(status="완료", tracking=nums[i])
                                     ok += 1
+                                    taken.append(dict(byid[oid]))
                         left = len(ids) - ok
                         msg = f"✅ 우체국 등록 {ok}건 완료" + (f" · {left}건은 다시 대기로 돌렸어요" if left else "")
+                        try:
+                            history.add(taken, (self.cfg.get("sender") or {}).get("receipt", ""))
+                        except Exception as e:
+                            msg += f" · ⚠️ 접수 목록에 적지 못했어요: {e}"
                     elif kind == "not_ready":
                         for oid in ids:
                             if oid in byid:
@@ -1415,6 +1517,11 @@ class App:
                         msg = f"❌ 출력 중 문제가 생겼어요: {m[2]} — 주문은 다시 대기로 돌려놨어요."
                     self.save_orders()
                     self.refresh()
+                    if kind == "error":
+                        self.problem(msg)
+                    elif self.problems:  # 결과 줄에 가려져 이유를 못 보는 일이 없게 마지막 문제를 함께
+                        msg += "  |  " + self.problems[0] + (f" (외 {len(self.problems) - 1}건 → 문제기록.txt)" if len(self.problems) > 1 else "")
+                    self.problems = []
                     self.say(msg)  # 결과는 앱 화면에만 (텔레그램에는 보내지 않음)
         except queue.Empty:
             pass
