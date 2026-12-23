@@ -9,6 +9,7 @@ config.ini 의 [address] kakao_rest_key 가 있어야 동작합니다(없으면 
 import difflib
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -35,18 +36,59 @@ def _get(kind, key, **params):
 
 
 NAVER = ("", "")  # (Client ID, Client Secret) — 프로그램이 config.ini [address] 에서 넣어 줌
+NAVER_MAP = "https://maps.apigw.ntruss.com/map-geocode/v2/geocode?"  # 네이버 클라우드 Maps 의 주소 검색(Geocoding)
+_naver_old = set()  # 새 주소 검색에서 거절된 키 = 예전 개발자센터 키
+
+
+def _naver_get(url, headers):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=8) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def _naver_map(q):
+    """네이버 지도 주소 검색. 결과: [(도로명주소, 지번주소, 우편번호)]. 건물 이름은 떼고 번호까지만."""
+    cid, sec = NAVER
+    data = _naver_get(NAVER_MAP + urllib.parse.urlencode({"query": q}),
+                      {"x-ncp-apigw-api-key-id": cid, "x-ncp-apigw-api-key": sec, "Accept": "application/json"})
+    out = []
+    for d in data.get("addresses") or []:
+        zipc = next((e.get("longName", "") for e in d.get("addressElements") or [] if "POSTAL_CODE" in (e.get("types") or [])), "")
+        road = split_base(d.get("roadAddress") or "")[0]
+        if road:
+            out.append((road, split_base(d.get("jibunAddress") or "")[0], zipc))
+    return out
 
 
 def _naver(q, display=5):
-    """네이버 지역 검색 (카카오로 못 찾을 때 보조). 결과: [(도로명주소, 지번주소, '')]"""
+    """네이버 주소 검색 (카카오로 못 찾을 때 보조). 예전 개발자센터 키면 지역 검색으로."""
     cid, sec = NAVER
     if not (cid and sec):
         return []
-    url = "https://openapi.naver.com/v1/search/local.json?" + urllib.parse.urlencode({"query": q, "display": display})
-    req = urllib.request.Request(url, headers={"X-Naver-Client-Id": cid, "X-Naver-Client-Secret": sec})
-    with urllib.request.urlopen(req, timeout=8) as r:
-        items = json.loads(r.read().decode("utf-8")).get("items", [])
-    return [(i.get("roadAddress", ""), i.get("address", ""), "") for i in items if i.get("roadAddress")]
+    if cid not in _naver_old:
+        try:
+            return _naver_map(q)
+        except urllib.error.HTTPError as e:
+            if e.code not in (401, 403):
+                raise
+    items = _naver_get("https://openapi.naver.com/v1/search/local.json?" + urllib.parse.urlencode({"query": q, "display": display}),
+                       {"X-Naver-Client-Id": cid, "X-Naver-Client-Secret": sec}).get("items", [])
+    _naver_old.add(cid)  # 예전 키가 맞음 → 다음부터 바로
+    return [(split_base(i["roadAddress"])[0], split_base(i.get("address") or "")[0], "") for i in items if i.get("roadAddress")]
+
+
+def naver_test():
+    """점검하기용: (되는지, 설명)"""
+    if not all(NAVER):
+        return None, "네이버 키가 없어요 (선택이라 없어도 돼요)"
+    try:
+        got = _naver("경기도 성남시 분당구 불정로 6")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, f"네이버 키가 맞지 않거나 Maps 의 Geocoding 을 고르지 않았어요 (오류 {e.code})"
+        return False, "이번 달 네이버 사용량을 넘었어요" if e.code == 429 else f"네이버 오류 {e.code}"
+    except Exception as e:
+        return False, f"네이버에 연결하지 못했어요 ({e.__class__.__name__})"
+    return bool(got), (f"네이버 주소 검색이 돼요: {got[0][0]} ({got[0][2] or '우편번호 없음'})" if got else "네이버가 답했지만 주소가 없어요")
 
 
 def _norm(s):
@@ -383,7 +425,7 @@ def _candidates(key, base, max_calls=60, detail=""):
         tail = re.sub(r"^[\d.·]+", "", road_w)
         if tail and len(tail) >= 2:
             ask("keyword", " ".join(area + [tail]).strip(), size=15)
-    # 카카오로 못 찾으면 네이버 지역 검색으로도 찾아 봄 (설정에 네이버 키가 있을 때)
+    # 카카오로 못 찾으면 네이버 주소 검색으로도 찾아 봄 (설정에 네이버 키가 있을 때)
     if not good() and NAVER[0]:
         qs = [base]
         for v in [road_w] + road_variants(road_w):  # '31만세로1127' 처럼 짧게 붙여 써도 네이버는 잘 찾음

@@ -76,7 +76,7 @@ def load_config():
     except UnicodeDecodeError:
         text = raw.decode("cp949", errors="replace")  # 메모장이 ANSI 로 저장한 경우
     if "[address]" in text and "naver_client_id" not in text:  # 네이버 칸 덧붙임
-        add = ("\n; (선택) 카카오로 못 찾을 때 네이버 지역 검색으로도 찾기. 사용설명서의 '네이버 키 받기' 참고.\n"
+        add = ("\n; (선택) 카카오로 못 찾을 때 네이버 지도 주소 검색으로도 찾기. 사용설명서의 '네이버 키 받기' 참고.\n"
                "naver_client_id =\nnaver_client_secret =\n")
         try:
             lines = text.splitlines()
