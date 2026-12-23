@@ -585,7 +585,7 @@ class App:
         right = tk.Frame(head, bg=BG)
         right.pack(side="right")
         self.stats = {}
-        for key, label in (("wait", "출력 대기"), ("done", "완료"), ("all", "전체")):
+        for key, label in (("wait", "출력 대기"), ("done", "오늘 완료"), ("all", "표 전체")):
             box = tk.Frame(right, bg=BG)
             box.pack(side="left", padx=(0, 30))
             num = tk.Label(box, text="0", bg=BG, fg=ACCENT if key == "wait" else TEXT, font=(FONT[0], 17, "bold"))
@@ -688,12 +688,17 @@ class App:
                        bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
                        bd=0, highlightthickness=0).pack(side="left", padx=(24, 0))
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
+        ttk.Button(bot, text="점검하기", style="Ghost.TButton",
+                   command=lambda: open_path(HERE / "점검하기.bat")).pack(side="right", padx=(0, 8))
         ttk.Button(bot, text="우체국 로그인", style="Ghost.TButton", command=self.login_window).pack(side="right", padx=(0, 8))
         ttk.Button(bot, text="옵시디언", style="Ghost.TButton", command=self.obsidian_window).pack(side="right", padx=(0, 8))
         self.up_btn = ttk.Button(bot, text="업데이트", style="Ghost.TButton", command=self.do_update)
         self.up_btn.pack(side="right", padx=8)
         ttk.Button(bot, text="엑셀 저장", style="Ghost.TButton", command=self.export).pack(side="right")
         ttk.Button(bot, text="접수 목록", style="Ghost.TButton", command=self.history_window).pack(side="right", padx=(0, 8))
+        for b in bot.winfo_children():  # 창이 작아도 버튼이 모두 보이게 글자 길이만큼만
+            if b is not self.go_btn:
+                b.config(width=-4)
         self.status = tk.Label(root, text="준비됐어요.", bg=BAR, fg=MUTE, anchor="w", padx=36, pady=9, font=(FONT[0], 10))
         # 창이 작아져도 아래 버튼 줄이 항상 보이도록, 표보다 먼저 자리를 잡아 둡니다
         self.status.pack(fill="x", side="bottom", before=tcard)
@@ -706,6 +711,11 @@ class App:
         if self.cfg["token"]:
             self.tg = Telegram(self.cfg, self.ui_q)
             self.tg.start()
+        try:  # 전에 끝난 주문이 표에 남아 있으면 지움
+            if self.drop_done():
+                self.save_orders()
+        except Exception:
+            traceback.print_exc()
         self.refresh()
         self.root.after(200, self.poll)
         threading.Thread(target=self.check_update, daemon=True).start()
@@ -1178,7 +1188,12 @@ class App:
         self.tree.selection_set([i for i in self.tree.get_children() if i in chosen])
         self.tree.yview_moveto(top)
         w = sum(o["status"] == "대기" for o in self.orders)
-        d = sum(o["status"] == "완료" for o in self.orders)
+        try:  # 완료된 주문은 표에서 지워지므로 오늘 접수한 송장 수를 접수 목록에서 셈
+            import history
+            day = datetime.now().strftime("%Y-%m-%d")
+            d = sum(r.get("date") == day for r in history.load())
+        except Exception:
+            d = 0
         for k, v in (("wait", w), ("done", d), ("all", len(self.orders))):
             self.stats[k].config(text=str(v))
         self.update_check_ui()
@@ -1433,6 +1448,17 @@ class App:
             o["status"] = "대기"
         self.save_orders()
         self.refresh()
+
+    def drop_done(self):
+        """등록이 끝난 주문을 표에서 지웁니다 (다음 주문과 헷갈리지 않게). 접수 목록에 적힌 것만."""
+        import history
+        saved = {r.get("id") for r in history.load() if r.get("id")}
+        gone = [o for o in self.orders if o.get("status") == "완료" and o.get("id") in saved]
+        if gone:
+            ids = {id(o) for o in gone}
+            self.orders = [o for o in self.orders if id(o) not in ids]
+            self.checked -= {o["id"] for o in gone}
+        return len(gone)
 
     def clear_done(self):
         n = sum(o["status"] == "완료" for o in self.orders)
@@ -1760,6 +1786,9 @@ class App:
                         msg = f"✅ 우체국 등록 {ok}건 완료" + (f" · {left}건은 다시 대기로 돌렸어요" if left else "")
                         try:
                             history.add(taken, (self.cfg.get("sender") or {}).get("receipt", ""))
+                            self.drop_done()  # 접수 목록에 적힌 뒤에만 표에서 지움
+                            if taken:
+                                msg += " (표에서 지웠어요 → [접수 목록]에서 볼 수 있어요)"
                         except Exception as e:
                             msg += f" · ⚠️ 접수 목록에 적지 못했어요: {e}"
                     elif kind == "not_ready":
