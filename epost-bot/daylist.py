@@ -171,9 +171,10 @@ def as_html(rows, day, start=0, stop=None, new_from=None, name="주문 목록"):
             notes.append(no(_check(r)))
         if _repeat(rows, i):
             notes.append(no(f"{_repeat(rows, i)}번과 같은 주문"))
+        addr = re.sub(r"\d+-\d+\S*", r'<span style="white-space:nowrap">\g<0></span>', e(r["address"]))  # '17-12' 가 두 줄로 잘리지 않게
         body += (f'<tr class="{"new" if new_from is not None and i >= new_from else ""}"><td class="n">{i + 1}</td>'
                  f'<td><b>{e(r["name"]) or no("이름 없음")}</b><small>{e(r["phone"]) or no("전화번호 없음")}</small></td>'
-                 f'<td>{e(r["address"]) or no("주소 없음")}{"".join(f"<small>{n}</small>" for n in notes)}</td>'
+                 f'<td>{addr or no("주소 없음")}{"".join(f"<small>{n}</small>" for n in notes)}</td>'
                  f'<td class="k">{no(NO_KIND) if kind(r) == NO_KIND else e(kind(r))}</td>'
                  f'<td class="w">{(e(r["weight"]) + "kg") if r["weight"] else no("없음")}</td></tr>')
     foot = "<p>초록색 줄이 방금 들어온 주문이에요.</p>" if new_from else ""

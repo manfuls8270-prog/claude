@@ -1,5 +1,5 @@
 {
-  "version": 85,
+  "version": 86,
   "note": "[접수 목록] 에서 날짜를 골라 텔레그램에 표 올리기",
   "files": [
     "CLAUDE.md",
