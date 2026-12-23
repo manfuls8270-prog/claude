@@ -1284,8 +1284,6 @@ class App:
         if bad:
             msg = f"빠진 항목이 있는 주문 {len(bad)}건은 빼고 출력해요. (빨간 줄)"
             self.say(msg)
-            if chat_id and self.tg:
-                self.tg.send(chat_id, msg)
             waiting = [o for o in waiting if not op.missing(o)]
             if not waiting:
                 return
@@ -1386,8 +1384,8 @@ class App:
                     self.tg.send(m[1], f"출력 대기 {w}건 · 완료 {d}건")
                 elif kind == "notify":
                     self.say(m[1])
-                    # 텔레그램에는 문제·할 일만 (건별 ✅·진행 소식은 앱 화면에만)
-                    if m[1][:1] in ("❌", "⚠", "⏸", "✍") or "직접" in m[1] or "찾지 못했" in m[1]:
+                    # 진행·문제·완료 소식은 앱 화면에만. 텔레그램에는 사람이 꼭 해야 할 일(우체국 로그인)만
+                    if m[1].startswith("🔐 우체국 로그인이 필요해요"):
                         self.tg_all(m[1])
                 elif kind in ("done", "not_ready", "error"):
                     ids = m[1]
@@ -1417,8 +1415,7 @@ class App:
                         msg = f"❌ 출력 중 문제가 생겼어요: {m[2]} — 주문은 다시 대기로 돌려놨어요."
                     self.save_orders()
                     self.refresh()
-                    self.say(msg)
-                    self.tg_all(msg)
+                    self.say(msg)  # 결과는 앱 화면에만 (텔레그램에는 보내지 않음)
         except queue.Empty:
             pass
         self.root.after(300, self.poll)
