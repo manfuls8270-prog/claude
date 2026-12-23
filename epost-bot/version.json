@@ -1,6 +1,6 @@
 {
-  "version": 82,
-  "note": "텔레그램: 진행 소식 모두 끔 · 라벨 인쇄가 끝났을 때 한 번만 알림",
+  "version": 83,
+  "note": "텔레그램: 표 하나로 합침 (토마토 종류 칸 추가)",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

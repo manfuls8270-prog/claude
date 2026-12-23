@@ -170,9 +170,8 @@ class Telegram(threading.Thread):
         except Exception:
             pass
 
-    def send_list(self, cid, day=None, new=0, orders=True):
-        """그날 받은 주문 표와 포장 표를 그림 묶음 하나로 보냅니다 (그림이 안 되면 글로).
-        new = 방금 들어온 건수, orders=False 면 포장 표만"""
+    def send_list(self, cid, day=None, new=0):
+        """그날 받은 주문 표를 그림으로 보냅니다 (그림이 안 되면 글로). new = 방금 들어온 건수"""
         day = day or daylist.today()
         try:
             rows = daylist.get(cid, day)
@@ -182,21 +181,21 @@ class Telegram(threading.Thread):
         if not rows:
             self.send(cid, "오늘 받은 주문이 아직 없어요.")
             return
-        cap = "📋 " + daylist.title(rows, day) if orders else "🍅 포장할 토마토 · " + daylist.title(rows, day).replace(" 주문 목록", "")
+        cap = "📋 " + daylist.title(rows, day)
         sent = 0
         try:
-            pics = daylist.as_images(rows, day, len(rows) - new if new else None, orders)
+            pics = daylist.as_images(rows, day, len(rows) - new if new else None)
             for i in range(0, len(pics), 10):  # 텔레그램 그림 묶음은 한 번에 10장까지
                 self.send_photos(cid, pics[i:i + 10], cap)
                 sent += 1
         except Exception:
             traceback.print_exc()
             if not sent:
-                for text in ([daylist.as_text(rows, day)] if orders else []) + [daylist.pack_text(rows, day)]:
-                    while text:  # 텔레그램 글자 수 제한(4096)에 맞춰 줄 단위로 나눔
-                        cut = len(text) if len(text) <= 3900 else (text.rfind("\n", 1, 3900) if "\n" in text[1:3900] else 3900)
-                        self.send(cid, text[:cut])
-                        text = text[cut:].lstrip("\n")
+                text = daylist.as_text(rows, day)
+                while text:  # 텔레그램 글자 수 제한(4096)에 맞춰 줄 단위로 나눔
+                    cut = len(text) if len(text) <= 3900 else (text.rfind("\n", 1, 3900) if "\n" in text[1:3900] else 3900)
+                    self.send(cid, text[:cut])
+                    text = text[cut:].lstrip("\n")
 
     def send_photos(self, cid, pics, caption):
         import requests
@@ -262,14 +261,11 @@ class Telegram(threading.Thread):
         if cmd in ("/start", "/help", "도움말"):
             self.send(cid, "주문 글을 그대로 보내 주세요. 여러 건은 빈 줄로 구분해요.\n"
                            "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기\n"
-                           "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기\n"
-                           "· 포장 또는 /pack : 토마토 종류별로 포장할 양 보기")
+                           "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기")
         elif cmd in ("/print", "출력", "/출력", "송장출력"):
             self.flush(force=True)  # 모아 둔 목록 먼저 보내고 출력
             self.ui_q.put(("print", cid))
-        elif cmd in ("/pack", "포장", "/포장", "포장목록", "포장표"):
-            self.send_list(cid, orders=False)
-        elif cmd in ("/list", "목록", "/목록", "오늘목록", "주문목록"):
+        elif cmd in ("/list", "목록", "/목록", "오늘목록", "주문목록", "포장"):
             if self.pending.get(cid):
                 self.last_in[cid] = 0
                 self.flush()
