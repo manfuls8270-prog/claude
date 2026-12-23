@@ -247,6 +247,10 @@ def _candidates(key, base, max_calls=60, detail=""):
         return any(num and _num(r) == num and _sim(_road_of(base), _road_of(r)) >= 0.7 for r, j, z in out)
 
     _log(f"[확인] {base}" + (f" / {detail}" if detail else ""))
+    # '서부남로866번길' 처럼 건물번호에 '번길'을 잘못 붙인 경우 → '서부남로 866' 을 먼저
+    mb = re.match(r"^(.+?(?:로|길))(\d+)번?길$", road_w or "")
+    if mb and not num:
+        ask("address", " ".join(area + [mb.group(1), mb.group(2)]), size=5)
     ask("address", base, analyze_type="similar", size=10)
     # 건물·가게 이름이 있으면 '영천시 궁전맨션' 처럼 찾아 봄 (도로명·번호를 틀려도 건물로 맞는 주소를 앎)
     bld = building_name(detail)
@@ -470,6 +474,9 @@ def check(order, key):
         # 건물번호가 없는 도로명 주소: 아무 번호나 고르지 않음. 가게·건물 이름으로 찾은 주소만 씀
         by_bld = getattr(_candidates, "by_building", set())
         hit = [(r, j, z) for r, j, z in cands if r in by_bld and _num(r)]
+        mb = re.match(r"^(.+?(?:로|길))(\d+)번?길$", base.split()[-1])
+        if mb:  # '서부남로866번길' → '서부남로 866'
+            hit = [(r, j, z) for r, j, z in cands if _road_of(r) == mb.group(1) and _num(r) == mb.group(2)] + hit
         if hit:
             r, j, z = hit[0]
             order["addr_orig"] = order["address"]
@@ -477,7 +484,7 @@ def check(order, key):
             order["addr_ok"], order["addr_guess"] = True, True
             if z:
                 order["zip"] = z
-            return f"✏️ 건물번호가 없어 가게·건물 이름으로 찾았어요 (꼭 확인): {base} → {r} ({z})"
+            return f"✏️ 건물번호가 없어 비슷한 주소로 찾았어요 (꼭 확인): {base} → {r} ({z})"
         order["addr_ok"] = False
         order["addr_cands"] = [[(r + (" " + detail if detail else "")).strip(), z] for r, j, z in cands if _num(r)][:6]
         return f"⚠️ 건물번호가 없어요: {base} — 번호를 넣어 주세요"
