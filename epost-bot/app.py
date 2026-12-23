@@ -87,9 +87,18 @@ def load_config():
             CONFIG.write_text(text, encoding="utf-8")
         except Exception:
             pass
+    if "[address]" in text and "juso_key" not in text:  # 도로명주소 칸 덧붙임
+        try:
+            lines = text.splitlines()
+            i = next(k for k, ln in enumerate(lines) if ln.strip().lower() == "[address]")
+            lines[i + 1:i + 1] = ["; (선택, 무료) 카카오로 못 찾을 때 정부 도로명주소에서도 찾기. juso.go.kr 검색API 승인키를 = 뒤에 넣으세요.", "juso_key ="]
+            text = "\n".join(lines) + "\n"
+            CONFIG.write_text(text, encoding="utf-8")
+        except Exception:
+            pass
     if "[address]" not in text:  # 새 기능 설정 칸을 기존 config.ini 에 덧붙임
         add = ("\n[address]\n; 주소 오타 확인·우편번호 찾기 (카카오 지도, 무료). 사용설명서의 '카카오 키 받기' 참고.\n"
-               "kakao_rest_key =\n")
+               "kakao_rest_key =\n; (선택, 무료) 정부 도로명주소 검색API 승인키\njuso_key =\n")
         try:
             with open(CONFIG, "a", encoding="utf-8") as f:
                 f.write(add)
@@ -125,6 +134,7 @@ def load_config():
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
         "naver": (g("address", "naver_client_id"), g("address", "naver_client_secret")),
+        "juso": g("address", "juso_key"),
         "obsidian": g("obsidian", "vault_folder"),
         "obsidian_folder": g("obsidian", "note_folder", "송장") or "송장",
         "kakao": g("address", "kakao_rest_key") or next(
@@ -538,6 +548,7 @@ class App:
         self.root = root
         self.cfg = load_config()
         af.NAVER = self.cfg.get("naver") or ("", "")
+        af.JUSO = self.cfg.get("juso") or ""
         self.ui_q = queue.Queue()
         self.orders = self.load_orders()
         try:  # 오늘 이미 받은 텔레그램 주문도 '오늘 목록' 에 (처음 한 번, 단체방 우선)

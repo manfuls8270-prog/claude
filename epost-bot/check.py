@@ -99,7 +99,16 @@ else:
         else:
             no(f"카카오에 접속하지 못했어요: {e.__class__.__name__}")
 
-print("\n6) 네이버 주소 확인 (선택)")
+print("\n6) 정부 도로명주소 확인 (선택)")
+try:
+    import address_fix
+    address_fix.JUSO = c.get("address", "juso_key", fallback="").strip()
+    good, why = address_fix.juso_test()
+    print(f"  [-] {why}") if good is None else (ok(why) if good else no(why))
+except Exception as e:
+    no(f"도로명주소 확인을 못 했어요: {e.__class__.__name__}")
+
+print("\n7) 네이버 주소 확인 (선택)")
 try:
     import address_fix
     address_fix.NAVER = (c.get("address", "naver_client_id", fallback="").strip(), c.get("address", "naver_client_secret", fallback="").strip())

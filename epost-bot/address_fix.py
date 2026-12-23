@@ -76,6 +76,42 @@ def _naver(q, display=5):
     return [(split_base(i["roadAddress"])[0], split_base(i.get("address") or "")[0], "") for i in items if i.get("roadAddress")]
 
 
+JUSO = ""  # 정부 도로명주소(juso.go.kr) 검색API 승인키 — config.ini [address] juso_key
+JUSO_API = "https://business.juso.go.kr/addrlink/addrLinkApi.do?"
+
+
+def _juso(q, size=20):
+    """정부 도로명주소 검색 (무료). 결과: [(도로명주소, 지번주소, 우편번호)]"""
+    if not JUSO:
+        return []
+    q = re.sub(r"[%=><\[\]]", " ", q)
+    data = _naver_get(JUSO_API + urllib.parse.urlencode(
+        {"confmKey": JUSO, "currentPage": 1, "countPerPage": size, "keyword": q, "resultType": "json"}), {})
+    res = data.get("results") or {}
+    com = res.get("common") or {}
+    if str(com.get("errorCode")) != "0":
+        raise RuntimeError(com.get("errorMessage") or f"오류 {com.get('errorCode')}")
+    out = []
+    for d in res.get("juso") or []:
+        road = split_base(d.get("roadAddrPart1") or "")[0]
+        if road:
+            out.append((road, split_base(d.get("jibunAddr") or "")[0], d.get("zipNo") or ""))
+    return out
+
+
+def juso_test():
+    """점검하기용: (되는지, 설명)"""
+    if not JUSO:
+        return None, "도로명주소 승인키가 없어요 (선택이라 없어도 돼요)"
+    try:
+        got = _juso("세종대로 110")
+    except RuntimeError as e:
+        return False, f"도로명주소 답: {e}"
+    except Exception as e:
+        return False, f"도로명주소에 연결하지 못했어요 ({e.__class__.__name__})"
+    return bool(got), (f"도로명주소 검색이 돼요: {got[0][0]} ({got[0][2]})" if got else "도로명주소가 답했지만 주소가 없어요")
+
+
 def naver_test():
     """점검하기용: (되는지, 설명)"""
     if not all(NAVER):
@@ -425,6 +461,18 @@ def _candidates(key, base, max_calls=60, detail=""):
         tail = re.sub(r"^[\d.·]+", "", road_w)
         if tail and len(tail) >= 2:
             ask("keyword", " ".join(area + [tail]).strip(), size=15)
+    # 카카오로 못 찾으면 정부 도로명주소에서 (무료, 설정에 승인키가 있을 때)
+    if not good() and JUSO and num:
+        for q in list(dict.fromkeys([base] + [" ".join(area + [v, num]) for v in road_variants(road_w)] + [f"{road_w} {num}"])):
+            try:
+                got = _juso(q)
+            except Exception as e:
+                _log(f"  ! 도로명주소 '{q}' 실패: {e.__class__.__name__} {e if isinstance(e, RuntimeError) else ''}")
+                break
+            _log(f"  도로명주소 '{q}' → {len(got)}건")
+            out += got
+            if good():
+                break
     # 카카오로 못 찾으면 네이버 주소 검색으로도 찾아 봄 (설정에 네이버 키가 있을 때)
     if not good() and NAVER[0]:
         qs = [base]
