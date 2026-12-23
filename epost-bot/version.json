@@ -1,6 +1,6 @@
 {
-  "version": 75,
-  "note": "텔레그램: 입력 문제·완료 메시지 안 보냄 (주문 목록과 로그인 요청만)",
+  "version": 76,
+  "note": "베트남·영어 이름(Nguyễn Thị Lan) · 비산7동 같은 행정동 지번도 찾기",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

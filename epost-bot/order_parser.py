@@ -33,7 +33,8 @@ LABELS = {
 }
 ALL_LABELS = "|".join(sorted({re.escape(w) for ws in LABELS.values() for w in ws if len(w) >= 2 and w not in ("고객", "번호", "상품", "요청")}, key=len, reverse=True))
 LABELED_LINE = re.compile(r"\s*(?:[^:：]{1,10}\s*[:：]|(?:" + ALL_LABELS + r")\s+\S)")
-NAME = re.compile(r"^[가-힣]{2,5}$|^[A-Za-z][A-Za-z ]{1,30}$")
+LAT = "A-Za-zÀ-ỹĐđ"  # 영어·베트남어 글자 (Nguyễn, Phạm …)
+NAME = re.compile(r"^[가-힣]{2,5}$|^[" + LAT + r"][" + LAT + r" ]{1,30}$")
 
 
 def fmt_phone(m):
@@ -221,14 +222,18 @@ def parse_one(text, products=()):
         if cands:
             cands.sort()
             _, k, tok, raw = cands[0]
-            # 영어 이름은 'Shin Minsu' 처럼 바로 뒤 영어 낱말까지 (최대 3낱말)
-            if re.fullmatch(r"[A-Za-z]+", tok):
-                for nxt in toks[k + 1:k + 3]:
-                    w = nxt.strip("()[]<>")
-                    if not re.fullmatch(r"[A-Za-z]{2,}", w) or re.fullmatch(r"(?i)kg|box", w):
-                        break
-                    tok += " " + w
-                    rest = rest.replace(nxt, " ", 1)
+            # 영어·베트남 이름은 'Le Thi Bich Ngoc' 처럼 앞뒤로 이어진 낱말까지 (모두 5낱말까지)
+            if re.fullmatch(r"[" + LAT + r"]+", tok):
+                latin = lambda t: re.fullmatch(r"[" + LAT + r"]+", t.strip("()[]<>")) and not re.fullmatch(r"(?i)kg|box|ok|[A-Z]", t.strip("()[]<>"))
+                i0 = i1 = k
+                while i0 > 0 and latin(toks[i0 - 1]) and i1 - i0 < 4:
+                    i0 -= 1
+                while i1 + 1 < len(toks) and latin(toks[i1 + 1]) and i1 - i0 < 4:
+                    i1 += 1
+                tok = " ".join(t.strip("()[]<>") for t in toks[i0:i1 + 1])
+                for t in toks[i0:i1 + 1]:
+                    if t is not raw:
+                        rest = rest.replace(t, " ", 1)
             order["name"] = tok
             rest = rest.replace(raw, " ", 1)
 

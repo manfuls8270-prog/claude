@@ -258,6 +258,9 @@ def _candidates(key, base, max_calls=60, detail=""):
     if mb and not num:
         ask("address", " ".join(area + [mb.group(1), mb.group(2)]), size=5)
     ask("address", base, analyze_type="similar", size=10)
+    # 행정동(비산7동·화정2동)으로 적은 지번은 법정동(비산동)으로도
+    if not good() and re.search(r"\S+?\d+동(?=\s+(?:산)?\d)", base):
+        ask("address", re.sub(r"(\S+?)\d+동(?=\s+(?:산)?\d)", r"\1동", base), size=10)
     # 건물·가게 이름이 있으면 '영천시 궁전맨션' 처럼 찾아 봄 (도로명·번호를 틀려도 건물로 맞는 주소를 앎)
     bld = building_name(detail)
     if bld and not good():

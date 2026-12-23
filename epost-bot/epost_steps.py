@@ -276,6 +276,14 @@ def clear_popups(page):
             return
 
 
+def plain_name(name):
+    """우체국·라벨에 넣을 이름: 베트남어 성조 표시를 뺀 글자 (Nguyễn Thị → Nguyen Thi). 한글은 그대로."""
+    import unicodedata
+    n = (name or "").replace("Đ", "D").replace("đ", "d")
+    n = "".join(c for c in unicodedata.normalize("NFD", n) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFC", n)
+
+
 def split_address(addr):
     """'경북 영천시 화북면 자천6길 14 101동' → ('경북 영천시 화북면 자천6길 14', '101동')"""
     addr = re.sub(r"\s+", " ", addr).strip()
@@ -299,6 +307,11 @@ def search_queries(base, jibun="", detail=""):
     우체국 검색 방법:  도로명+건물번호(원화로 123) / 건물명(나주시 OO아파트) / 읍·면·동·리+지번(어진동 307-19) / 사서함
     순서(기본은 도로명): '원화로 123' → '원화로123' → '향남읍 원화로 123' → 다른 표기(3.1만세로→삼일만세로 …)
           → 안 되면 지번(카카오맵으로 확인한 것: '향남읍 평리 32-1', '평리 32-1') → 건물명 → 지번 본번('평리 32') → 전체 주소"""
+    # '비산7동 1840-1' 처럼 행정동(숫자 붙은 동)으로 적은 지번은 법정동 '비산동' 으로도 찾음
+    if not jibun:
+        m7 = re.search(r"(\S+?)\d+동(?=\s+(?:산)?\d)", base)
+        if m7:
+            jibun = re.sub(r"(\S+?)\d+동(?=\s+(?:산)?\d)", r"\1동", base)
     words = base.split()
     # '원화로123' 처럼 붙여 쓴 것은 나눔
     sp = []
@@ -696,7 +709,7 @@ def fill_one(page, o, default_kg="", receipt=""):
     log_step("포장박스 무게")
     fill_weight(page, o.get("weight") or default_kg)
     log_step("주문인 이름")
-    type_into(page, CUST_NAME, o["name"])
+    type_into(page, CUST_NAME, plain_name(o["name"]))
     log_step("주소 (우편번호검색)")
     alts = ([o["road"]] if o.get("road") else []) + [c[0] for c in (o.get("addr_cands") or []) if c and c[0]]
     fill_address(page, o["address"], alts, o.get("jibun", ""))  # 보내 준 주소 먼저, 안 되면 도로명
@@ -705,7 +718,7 @@ def fill_one(page, o, default_kg="", receipt=""):
         if not type_phone(page, el(page, CUST_PHONE), o["phone"]):
             raise RuntimeError(f"전화번호가 들어가지 않았어요: {o['phone']}")
     log_step("주문인 정보와 동일")
-    same_as_orderer(page, o["name"])   # ① '주문인 정보와 동일' 체크 (수취인 칸이 채워짐)
+    same_as_orderer(page, plain_name(o["name"]))   # ① '주문인 정보와 동일' 체크 (수취인 칸이 채워짐)
     fill_phones(page, o["phone"], "Div02")  # 수취인 전화번호(+이동통신)
     clear_inquiry(page)
     dump_form(page, o.get("name", "") + " (추가 전)")
