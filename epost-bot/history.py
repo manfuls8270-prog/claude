@@ -91,7 +91,8 @@ def find(rows, query):
     def hit(r):
         tel = re.sub(r"\D", "", r.get("phone") or "")
         text = [_plain(r.get(k)) for k in ("name", "address", "addr_sent", "addr_orig")]
-        return all((w.isdigit() and len(w) >= 3 and w in tel) or any(w in t for t in text) for w in words)
+        code = [_plain(w) for w in re.findall(r"[A-Za-z]{1,2}\d{1,4}", f"{r.get('memo') or ''} {r.get('item') or ''}")]  # K12
+        return all((w.isdigit() and len(w) >= 3 and w in tel) or any(w in t for t in text) or w in code for w in words)
     return [r for r in rows if hit(r)]
 
 

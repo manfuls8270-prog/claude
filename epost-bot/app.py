@@ -133,7 +133,7 @@ def load_config():
         "user_id": g("epost", "user_id"),
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
-        "show_who": g("app", "show_who"),  # 텔레그램 주문표에서 볼 사람 (빈칸 = 지안 님이 있으면 지안 님, * = 모두)
+        "show_who": g("app", "show_who"),  # 텔레그램 주문표에서 볼 사람 (빈칸 = 지안 주문, * = 모두)
         "auto_update": g("app", "auto_update", "yes").lower() != "no",
         "naver": (g("address", "naver_client_id"), g("address", "naver_client_secret")),
         "juso": g("address", "juso_key"),
@@ -907,11 +907,14 @@ class App:
 
         def fill_people():
             names = daylist.people()
-            whos.configure(values=[ALL] + [n or NONAME for n in names])
+            jian = bool(daylist.days(daylist.JIAN))
+            whos.configure(values=[ALL] + [daylist.JIAN] * jian + [n or NONAME for n in names])
             want = self.cfg.get("show_who") or ""
             if not whos.get():
-                auto = next((n for n in names if "지안" in n), "") if not want else want
-                whos.set(auto if auto in names and auto else NONAME if want == NONAME else ALL)
+                if want in ("", daylist.JIAN):
+                    whos.set(daylist.JIAN if jian else ALL)
+                else:
+                    whos.set(want if want in names or want == NONAME else ALL)
 
         def on_who(*_):
             self.cfg["show_who"] = w = "*" if whos.get() == ALL else whos.get()
@@ -1037,7 +1040,10 @@ class App:
         find.pack(side="left")
         ttk.Button(sbar, text="지우기", style="Small.TButton",
                    command=lambda: (find.delete(0, "end"), on_find(), find.focus_set())).pack(side="left", padx=8)
-        tk.Label(sbar, text="이름, 전화번호(뒤 4자리도 돼요), 주소로 모든 날짜에서 찾아요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
+        jian = tk.BooleanVar(win, value=False)
+        tk.Checkbutton(sbar, text="지안 주문만 (K번호)", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
+                       selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right")
+        tk.Label(sbar, text="이름, 전화번호(뒤 4자리도 돼요), 주소, K번호로 모든 날짜에서 찾아요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
         bar = tk.Frame(win, bg=CARD)
         bar.pack(side="bottom", fill="x", pady=(14, 0))
         body = tk.Frame(win, bg=CARD)
@@ -1080,9 +1086,11 @@ class App:
         def picked():
             """찾는 중이면 찾은 것, 아니면 고른 날짜의 것"""
             if query():
-                return history.find([r for _, rs in days for r in rs], query())
-            sel = set(left.selection())
-            return [r for d, rs in days if d in sel for r in rs]
+                rows = history.find([r for _, rs in days for r in rs], query())
+            else:
+                sel = set(left.selection())
+                rows = [r for d, rs in days if d in sel for r in rs]
+            return [r for r in rows if daylist.is_jian(r)] if jian.get() else rows
 
         def show(*_):
             right.delete(*right.get_children())
@@ -1133,10 +1141,10 @@ class App:
             threading.Thread(target=work, daemon=True).start()
         left.bind("<<TreeviewSelect>>", on_day)
         find.bind("<KeyRelease>", on_find)
-        win.find = find
+        win.find, win.jian = find, jian
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="전체 엑셀", style="Small.TButton",
-                   command=lambda: excel([r for _, rs in days for r in rs], "전체")).pack(side="right", padx=(0, 8))
+                   command=lambda: excel([r for _, rs in days for r in rs if not jian.get() or daylist.is_jian(r)], "지안" if jian.get() else "전체")).pack(side="right", padx=(0, 8))
         ttk.Button(bar, text="보이는 것 엑셀", style="Ink.TButton",
                    command=lambda: excel(picked(), "검색" if query() else left.selection()[0] if len(left.selection()) == 1 else "고른날")
                    ).pack(side="right", padx=(0, 8))

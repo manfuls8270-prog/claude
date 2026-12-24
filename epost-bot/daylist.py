@@ -88,9 +88,19 @@ def get(cid, day=None):
     return load().get(day or today(), {}).get(str(cid), [])
 
 
+JIAN = "지안 주문"
+K_CODE = re.compile(r"(?<![A-Za-z0-9])[Kk]\s?\d{1,4}(?![\dA-Za-z])")  # K12, k17/, K4/0084
+
+
+def is_jian(r):
+    """지안 님이 베트남 손님에게 받은 주문인지: K번호가 있거나(사장님이 알려 준 규칙) 지안 님이 올린 것"""
+    return bool(K_CODE.search(f"{r.get('memo') or ''} {r.get('item') or ''}")) or "지안" in f"{r.get('who') or ''} {r.get('source') or ''}"
+
+
 def days(who=None):
     """[(날짜, 그날 받은 주문들)] 최근 날짜부터. who = 그 사람이 올린 것만 (시험으로 보낸 것 등을 빼고 보려고)"""
-    out = [(d, [r for rows in rooms.values() for r in rows if who is None or (r.get("who") or "") == who])
+    out = [(d, [r for rows in rooms.values() for r in rows
+                if who is None or (is_jian(r) if who == JIAN else (r.get("who") or "") == who)])
            for d, rooms in sorted(load().items(), reverse=True)]
     return [(d, rows) for d, rows in out if rows]
 
