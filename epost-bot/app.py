@@ -986,7 +986,15 @@ class App:
         win.transient(self.root)
         tk.Label(win, text="우체국에 접수된 주문 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
         info = tk.Label(win, text="", bg=CARD, fg=MUTE, font=(FONT[0], 9))
-        info.pack(anchor="w", pady=(4, 12))
+        info.pack(anchor="w", pady=(4, 8))
+        sbar = tk.Frame(win, bg=CARD)
+        sbar.pack(fill="x", pady=(0, 10))
+        tk.Label(sbar, text="찾기", bg=CARD, fg=TEXT, font=(FONT[0], 10, "bold")).pack(side="left", padx=(0, 8))
+        find = ttk.Entry(sbar, width=28)
+        find.pack(side="left")
+        ttk.Button(sbar, text="지우기", style="Small.TButton",
+                   command=lambda: (find.delete(0, "end"), on_find(), find.focus_set())).pack(side="left", padx=8)
+        tk.Label(sbar, text="이름, 전화번호(뒤 4자리도 돼요), 주소로 모든 날짜에서 찾아요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
         bar = tk.Frame(win, bg=CARD)
         bar.pack(side="bottom", fill="x", pady=(14, 0))
         body = tk.Frame(win, bg=CARD)
@@ -1004,14 +1012,32 @@ class App:
             t.pack(side="left", fill="both", expand=True)
             return box, t
         lbox, left = table(body, (("date", "접수일", 100), ("n", "송장", 50), ("kg", "무게", 70)), "extended")
-        rbox, right = table(body, (("no", "번호", 42), ("name", "받는 분", 110), ("phone", "전화번호", 110), ("address", "주소 (보낸 그대로)", 280),
+        rbox, right = table(body, (("no", "번호", 42), ("date", "접수일", 84), ("name", "받는 분", 100), ("phone", "전화번호", 110), ("address", "주소 (보낸 그대로)", 220),
                                    ("kind", "토마토 종류", 90), ("weight", "주문 무게", 65), ("labels", "송장", 45), ("memo", "메모", 110)), "browse")
         lbox.pack(side="left", fill="y", padx=(0, 14))
         rbox.pack(side="left", fill="both", expand=True)
         for d, rs in days:
             left.insert("", "end", iid=d, values=(d, f"{len(rs)}장", f"{history.kg(rs)}kg"))
 
+        def query():
+            return find.get().strip()
+
+        def on_day(*_):
+            if left.selection() and query():  # 날짜를 누르면 찾기를 끝냄
+                find.delete(0, "end")
+            show()
+
+        def on_find(*_):
+            if query():
+                left.selection_set(())
+            elif days and not left.selection():
+                left.selection_set(days[0][0])
+            show()
+
         def picked():
+            """찾는 중이면 찾은 것, 아니면 고른 날짜의 것"""
+            if query():
+                return history.find([r for _, rs in days for r in rs], query())
             sel = set(left.selection())
             return [r for d, rs in days if d in sel for r in rs]
 
@@ -1019,10 +1045,16 @@ class App:
             right.delete(*right.get_children())
             rows = picked()
             orders = history.orders_of(rows)
+            if query():
+                orders.reverse()  # 최근 주문부터
             for i, r in enumerate(orders, 1):
-                right.insert("", "end", values=(i, r["name"], r["phone"], r["address"], r["kind"], f"{r['weight']}kg" if r["weight"] else "",
+                right.insert("", "end", values=(i, r["date"], r["name"], r["phone"], r["address"], r["kind"], f"{r['weight']}kg" if r["weight"] else "",
                                                 f"{r['labels']}장", daylist._extra(r)))
             old = " · 예전 주문은 '주문 들어온 날짜'로 넣었어요" if any(r.get("note") for r in rows) else ""
+            if query():
+                info.config(text=f"'{query()}' 찾음: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg · 마지막 접수 {orders[0]['date']}{old}"
+                            if orders else f"'{query()}' (으)로 접수된 주문이 없어요. 이름 일부나 전화번호 뒤 4자리로도 찾아보세요.")
+                return
             info.config(text=f"고른 날: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg{old}" if days else
                         "아직 기록이 없어요. 지금부터 우체국에 등록되는 주문이 날짜별로 쌓여요.")
 
@@ -1056,12 +1088,14 @@ class App:
                 ok = self.tg.send_rows(cid, rows, day, name="송장 목록")
                 self.ui_q.put(("tg_sent", ok, tg_btn))
             threading.Thread(target=work, daemon=True).start()
-        left.bind("<<TreeviewSelect>>", show)
+        left.bind("<<TreeviewSelect>>", on_day)
+        find.bind("<KeyRelease>", on_find)
+        win.find = find
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="전체 엑셀", style="Small.TButton",
                    command=lambda: excel([r for _, rs in days for r in rs], "전체")).pack(side="right", padx=(0, 8))
-        ttk.Button(bar, text="고른 날 엑셀", style="Ink.TButton",
-                   command=lambda: excel(picked(), left.selection()[0] if len(left.selection()) == 1 else "고른날")
+        ttk.Button(bar, text="보이는 것 엑셀", style="Ink.TButton",
+                   command=lambda: excel(picked(), "검색" if query() else left.selection()[0] if len(left.selection()) == 1 else "고른날")
                    ).pack(side="right", padx=(0, 8))
         tg_btn = ttk.Button(bar, text="텔레그램에 올리기", style="Small.TButton", command=to_telegram)
         tg_btn.pack(side="right", padx=(0, 8))
@@ -1069,6 +1103,7 @@ class App:
         if days:
             left.selection_set(days[0][0])
         show()
+        find.focus_set()
         return win, left, right
 
     def obsidian_window(self):

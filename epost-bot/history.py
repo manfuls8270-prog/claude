@@ -4,6 +4,8 @@
 """
 import json
 import os
+import re
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
@@ -67,6 +69,30 @@ def by_day(rows):
     for r in rows:
         days.setdefault(r["date"], []).append(r)
     return sorted(days.items(), reverse=True)
+
+
+def _plain(text):
+    """견주기 쉽게: 띄어쓰기·줄표·대소문자·베트남어 성조를 무시"""
+    t = unicodedata.normalize("NFD", (text or "").replace("Đ", "D").replace("đ", "d"))
+    t = unicodedata.normalize("NFC", "".join(c for c in t if not unicodedata.combining(c)))
+    return re.sub(r"[\s\-.,()]", "", t).lower()
+
+
+def find(rows, query):
+    """이름·전화번호·주소로 찾기. 전화번호는 뒤 4자리처럼 일부만 적어도 되고, 여러 낱말은 모두 맞는 것만"""
+    query = (query or "").strip()
+    if re.fullmatch(r"[\d\s()+.\-]+", query) and len(re.sub(r"\D", "", query)) >= 7:  # '010 1234 5678', '+82 10-…'
+        words = [re.sub(r"^820?", "0", re.sub(r"\D", "", query))]
+    else:
+        words = [w for w in map(_plain, query.split()) if w]
+    if not words:
+        return []
+
+    def hit(r):
+        tel = re.sub(r"\D", "", r.get("phone") or "")
+        text = [_plain(r.get(k)) for k in ("name", "address", "addr_sent", "addr_orig")]
+        return all((w.isdigit() and len(w) >= 3 and w in tel) or any(w in t for t in text) for w in words)
+    return [r for r in rows if hit(r)]
 
 
 def orders_of(rows):
