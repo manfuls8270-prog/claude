@@ -133,6 +133,7 @@ def load_config():
         "user_id": g("epost", "user_id"),
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
+        "auto_update": g("app", "auto_update", "yes").lower() != "no",
         "naver": (g("address", "naver_client_id"), g("address", "naver_client_secret")),
         "juso": g("address", "juso_key"),
         "obsidian": g("obsidian", "vault_folder"),
@@ -141,6 +142,13 @@ def load_config():
             (c.get(sec, "kakao_rest_key").strip() for sec in c.sections()
              if c.get(sec, "kakao_rest_key", fallback="").strip()), ""),  # 다른 칸에 넣어도 찾음
     }
+
+
+def _version():
+    try:
+        return json.loads((HERE / "version.json").read_text(encoding="utf-8"))["version"]
+    except Exception:
+        return "?"
 
 
 # ───────────────────────── 텔레그램 ─────────────────────────
@@ -263,6 +271,7 @@ class Telegram(threading.Thread):
                 res = self.call("getUpdates", **params)
                 for u in res.get("result", []):
                     self.offset = u["update_id"] + 1
+                    self.busy = True  # 이 글을 다 처리할 때까지 자동 업데이트를 미룸
                     try:
                         if u.get("callback_query"):
                             self.handle_button(u["callback_query"])
@@ -273,7 +282,9 @@ class Telegram(threading.Thread):
                         text = ((u.get("message") or {}).get("text") or "").strip()
                         if text:
                             self.ui_q.put(("notify", f"❌ 텔레그램 글을 처리하지 못했어요. 표에 없으면 붙여넣기로 넣어 주세요: {text[:200]} ({e.__class__.__name__})"))
+                self.busy = False
             except Exception:
+                self.busy = False
                 time.sleep(5)
 
     def handle(self, msg):
@@ -297,6 +308,8 @@ class Telegram(threading.Thread):
                            "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기\n"
                            "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기\n"
                            "· 어제 목록, 12/23 목록 : 그날 주문 표 보기")
+        elif cmd in ("/version", "버전", "버젼"):
+            self.send(cid, f"지금 버전은 {_version()} 이에요.")
         elif cmd in ("/print", "출력", "/출력", "송장출력"):
             self.flush(force=True)  # 모아 둔 목록 먼저 보내고 출력
             self.ui_q.put(("print", cid))
@@ -376,6 +389,15 @@ class Worker(threading.Thread):
         from epost import Epost, NotReady
         while True:
             orders = self.jobs.get()
+            if orders is None:  # 다시 켜기 전에 크롬을 제대로 닫음 (다음에 크롬이 안 열리는 일이 없게)
+                try:
+                    if self.ep:
+                        self.ep.close()
+                except Exception:
+                    traceback.print_exc()
+                self.ep = None
+                self.ui_q.put(("closed",))
+                continue
             note = lambda t: self.ui_q.put(("notify", t))
             ids = [o["id"] for o in orders]
             try:
@@ -580,10 +602,7 @@ class App:
             traceback.print_exc()
         self.undo_guessed()
         self._fix_old = self.reparse_missing_address()  # 예전에 주소가 메모로 간 주문 다시 읽기
-        try:
-            ver = json.loads((HERE / "version.json").read_text(encoding="utf-8"))["version"]
-        except Exception:
-            ver = "?"
+        ver = _version()
         root.title(f"송장 자동 출력  (버전 {ver})")
         self.version = ver
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -710,6 +729,10 @@ class App:
         tk.Checkbutton(opts, text="운송장 [인쇄] 도 자동으로", variable=self.print_var, command=self.set_auto_print,
                        bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
                        bd=0, highlightthickness=0).pack(side="left", padx=(24, 0))
+        self.upd_var = tk.BooleanVar(value=self.cfg.get("auto_update", True))
+        tk.Checkbutton(opts, text="새 버전 자동으로 받기", variable=self.upd_var, command=self.set_auto_update,
+                       bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
+                       bd=0, highlightthickness=0).pack(side="left", padx=(24, 0))
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         ttk.Button(bot, text="점검하기", style="Ghost.TButton",
                    command=lambda: open_path(HERE / "점검하기.bat")).pack(side="right", padx=(0, 8))
@@ -745,7 +768,12 @@ class App:
         except Exception:
             traceback.print_exc()
         self.root.after(200, self.poll)
+        self.new_data = None        # 받아서 시험까지 마친 새 버전 (쉬는 시간에 바꿈)
+        self.last_act = time.time()  # 마지막으로 앱을 만지거나 주문·결과가 들어온 때
+        for ev in ("<Key>", "<Button>"):
+            root.bind_all(ev, self.touch, add="+")
         threading.Thread(target=self.check_update, daemon=True).start()
+        self.root.after(30000, self.auto_update)
         threading.Thread(target=make_shortcut, daemon=True).start()
         self.paste.focus_set()
 
@@ -1648,13 +1676,62 @@ class App:
 
     # 업데이트
     def check_update(self):
+        """새 버전이 있는지 10분마다 봅니다. 자동으로 받기가 켜져 있으면 받아서 시험까지 해 둠 (바꾸는 것은 쉬는 시간에)."""
+        import updater
+        told = got = None
+        while True:
+            try:
+                cur, new, note, _ = updater.check()
+                if new > cur:
+                    if told != new:
+                        self.ui_q.put(("upd_avail", note))
+                        told = new
+                    if self.cfg.get("auto_update") and got != new and updater.skipped() != new and updater._latest_sha():
+                        try:
+                            ver, note, data = updater.prepare()
+                            if data:
+                                self.ui_q.put(("upd_ready", ver, note, data))
+                                got = ver
+                        except RuntimeError as e:  # 시험에서 열리지 않음 → 이 버전은 자동으로 받지 않음
+                            got = new
+                            self.ui_q.put(("notify", f"⚠️ {e}"))
+            except Exception:
+                pass  # 인터넷이 안 되면 다음에
+            time.sleep(600)
+
+    def touch(self, e=None):
+        self.last_act = time.time()
+
+    def resting(self, wait=True):
+        """지금 다시 켜도 되는지: 등록 중·주문 받는 중·주소 확인 중·창 열림·적던 글이 하나도 없고, 5분(크롬이 열려 있으면 30분) 조용할 때"""
+        quiet = 30 * 60 if self.worker.ep else 5 * 60
+        return not (
+            wait and time.time() - self.last_act < quiet
+            or any(o.get("status") == "처리중" for o in self.orders)
+            or self.worker.jobs.qsize()
+            or any(isinstance(w, tk.Toplevel) for w in self.root.winfo_children())
+            or self.paste.get("1.0", "end").strip()
+            or any("(work)" in t.name for t in threading.enumerate())  # 주소 확인·올리기 같은 뒤에서 하는 일
+            or (self.tg and (getattr(self.tg, "busy", False) or any(self.tg.pending.values()))))
+
+    def auto_update(self):
+        """30초마다: 받아 둔 새 버전이 있고 쉬는 시간이면 크롬을 닫고 바꿈"""
         try:
-            import updater
-            cur, new, note, _ = updater.check()
-            if new > cur:
-                self.ui_q.put(("upd_avail", note))
+            if self.new_data and self.cfg.get("auto_update") and self.resting():
+                self.worker.jobs.put(None)  # → ("closed",) 이 오면 바꾸고 다시 켬
         except Exception:
-            pass
+            traceback.print_exc()
+        self.root.after(30000, self.auto_update)
+
+    def set_auto_update(self):
+        on = bool(self.upd_var.get())
+        try:
+            set_config("app", {"auto_update": "yes" if on else "no"})
+        except Exception as e:
+            messagebox.showerror("설정", f"설정을 저장하지 못했어요: {e}")
+            return
+        self.cfg["auto_update"] = on
+        self.say("새 버전이 나오면 쓰지 않는 시간에 자동으로 받아 다시 켜요." if on else "새 버전은 [업데이트] 를 눌러 받으시면 돼요.")
 
     def do_update(self):
         self.up_btn.config(state="disabled", text="받는 중…")
@@ -1679,7 +1756,8 @@ class App:
         exe = sys.executable
         if sys.platform == "win32" and exe.lower().endswith("python.exe"):
             exe = exe[:-10] + "pythonw.exe"
-        subprocess.Popen([exe, str(HERE / "app.py")], cwd=str(HERE))
+        small = ["--min"] if self.root.state() == "iconic" else []  # 내려 둔 창은 내려진 채로
+        subprocess.Popen([exe, str(HERE / "app.py")] + small, cwd=str(HERE))
         self.root.destroy()
 
     # 출력
@@ -1786,7 +1864,22 @@ class App:
 
     def on_news(self, m):
         kind = m[0]
-        if kind == "upd_avail":
+        if not kind.startswith("upd") and kind != "closed":
+            self.touch()
+        if kind == "upd_ready":
+            self.new_data = m[1:]
+            self.say(f"새 버전 {m[1]} 을(를) 받아 뒀어요. 쓰지 않는 시간에 자동으로 바꿀게요. (지금 하려면 [업데이트])")
+        elif kind == "closed":
+            if self.new_data and self.cfg.get("auto_update") and self.resting(wait=False):
+                ver, note, data = self.new_data
+                self.new_data = None
+                import updater
+                if ver > updater.local_version():
+                    self.save_orders()
+                    updater.apply(data, note)
+                    self.restart()
+                    return "restart"
+        elif kind == "upd_avail":
             self.up_btn.config(text="★ 새 버전 받기")
             self.say(f"새 버전이 있어요. 오른쪽 아래 [★ 새 버전 받기] 를 눌러 주세요. {m[1]}")
         elif kind == "upd_done":
@@ -1936,6 +2029,14 @@ def single_instance():
 LOCK = None
 
 
+def relaunch():
+    global LOCK
+    if LOCK:
+        LOCK.close()
+        LOCK = None
+    subprocess.Popen([sys.executable, str(HERE / "app.py")], cwd=str(HERE))
+
+
 def main():
     global LOCK
     lock = LOCK = single_instance()
@@ -1945,12 +2046,36 @@ def main():
         messagebox.showinfo("이미 켜져 있어요", "송장 프로그램이 이미 켜져 있어요.\n작업 표시줄에서 열려 있는 창을 찾아 주세요.")
         r.destroy()
         return
+    import updater
+    try:
+        back = updater.starting()
+    except Exception:
+        back = False
+    if back:  # 새 버전이 거듭 켜지다 말아서 앞 버전으로 되돌림 → 앞 버전으로 다시 켬
+        relaunch()
+        return
     root = tk.Tk()
     try:
-        App(root)
+        app = App(root)
+        if "--min" in sys.argv:
+            root.iconify()
+
+        def fine():  # 20초 동안 잘 돌면 새 버전으로 확정
+            text = updater.started()
+            if text:
+                app.say(text)
+        root.after(20000, fine)
     except Exception as e:
         (HERE / "오류기록.txt").write_text(traceback.format_exc(), encoding="utf-8")
         root.withdraw()
+        try:
+            back = updater.rollback()  # 방금 바꾼 새 버전 때문이면 앞 버전으로 되돌려 다시 켬
+        except Exception:
+            back = False
+        if back:
+            root.destroy()
+            relaunch()
+            return
         messagebox.showerror("시작 오류", f"프로그램을 시작하지 못했어요.\n\n{e}\n\n'점검하기' 를 실행하거나 오류기록.txt 를 Claude 에게 보여 주세요.")
         root.destroy()
         return
