@@ -16,6 +16,8 @@ TOWN = re.compile(r"[가-힣]{1,8}(?:시|군|구)")
 def _word(w):
     """한 낱말의 표기를 하나로"""
     from address_fix import SIDO
+    if w in ("제주시", "광주시"):  # 도 안의 '시' 이름이기도 함 (제주시≠서귀포시, 경기 광주시). 광주광역시는 words() 에서 구별
+        return w
     for short, full in SIDO.items():
         if w in (short, full, short + "시", short + "도", short + "특별시", short + "광역시") or (w, short) in (
                 ("강원도", "강원"), ("전라북도", "전북"), ("제주도", "제주")):
@@ -31,6 +33,9 @@ def words(text):
     for w in t.split():
         m = re.match(r"^(\S*?(?:로|길))(\d+(?:-\d+)?)$", w)  # '중앙대로56-7'
         out += [_word(m.group(1)), m.group(2)] if m and len(m.group(1)) > 1 else [_word(w)]
+    for i, w in enumerate(out[:-1]):  # '광주시 북구' 는 광주광역시
+        if w == "광주시" and out[i + 1] in ("동구", "서구", "남구", "북구", "광산구") and "경기" not in out[:i]:
+            out[i] = "광주"
     return out
 
 
@@ -53,15 +58,26 @@ def _parse(addr):
     return ws[:-2], ws[-2], _num(ws[-1])
 
 
+INCHEON = {"서구": ("서해구", "검단구"), "중구": ("영종구", "제물포구"), "동구": ("제물포구",)}  # 2026-07 인천 옛 구 → 새 구
+
+
 def _areas(area):
-    """지역 이름의 새 이름·옛 이름 조합들"""
+    """지역 이름의 새 이름·옛 이름 조합들 (어느 쪽이 옛 이름이든). 하나라도 text 에 모두 있으면 같은 지역"""
     from address_fix import OLD_NAMES
     from itertools import product
     opts = []
-    for w in area:
+    for i, w in enumerate(area):
         alt = [w] + [_word(x) if x else "" for k, v in OLD_NAMES.items() if _word(k) == w for x in v]
+        if w in ("전남", "광주") and "경기" not in area:
+            alt.append(_word("전남광주통합특별시"))
+        if "인천" in area:
+            alt += INCHEON.get(w, ())
+        # '경남 밀양 …' 처럼 시·군·구 글자를 뺀 것
+        if re.fullmatch(r"[가-힣]{2,4}", w) and not re.search(r"[시군구읍면]$", w) and (
+                i > 0 and w not in ("제주", "광주") or w == "광주" and "경기" in area[:i] or w == "제주" and "제주" in area[:i]):
+            alt += [w + x for x in "시군구"]
         opts.append(list(dict.fromkeys(alt)))
-    return [[x for x in p if x] for p in list(product(*opts))[:40]]
+    return [[x for x in p if x] for p in list(product(*opts))[:120]]
 
 
 def same_place(base, text):
@@ -75,7 +91,7 @@ def same_place(base, text):
     if not any(forms & _forms(ws[i]) and _num(ws[i + 1]) == num for i in range(len(ws) - 1)):
         return False
     if re.search(r"(로|길)$", street):  # 도로명+번호는 시·군·구 안에서 하나뿐이라 동·리 이름은 견주지 않음
-        area = [w for w in area if not re.search(r"(동|리|가)$", w)]
+        area = [w for w in area if not re.search(r"(동|리|가)$", w) or w in ("하동", "안동", "성동", "강동", "구리")]
     # 새 행정구역(만세구 등)은 한쪽에만 적혀 있을 수 있어 옛 이름으로도 견줌
     return any(all(w in ws for w in a) for a in _areas(area))
 
@@ -83,7 +99,7 @@ def same_place(base, text):
 def has_town(base):
     """시·군·구가 적혀 있는지 (없으면 다른 도시와 헷갈릴 수 있음)"""
     p = _parse(base)
-    return bool(p) and any((TOWN.fullmatch(w) and w != "대구") or w == "세종" for w in p[0])
+    return bool(p) and any((TOWN.fullmatch(w) and w != "대구" and not (w == "광주시" and "경기" not in p[0])) or w == "세종" for w in p[0])
 
 
 def _key(addr):

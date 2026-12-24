@@ -451,8 +451,14 @@ def find_row(page, wants):
                 if h.evaluate("e => e.tagName").lower() in ("input", "textarea") or not h.is_visible():
                     continue
                 # 주소가 여러 칸으로 나뉘어 있을 수 있어 바깥 칸까지 (한 줄 길이를 넘으면 멈춤)
-                texts = h.evaluate("""e => { const out = []; for (let n = e, i = 0; n && i < 4; n = n.parentElement, i++) {
-                    const t = (n.innerText || '').trim(); if (t.length > 120) break; out.push(t); } return out; }""")
+                # 여러 줄이 함께 든 상자까지 가면(우편번호가 둘, 또는 시·도 이름이 더 늘어남) 멈춤 → 옆 줄을 누르지 않게
+                texts = h.evaluate("""e => { const out = []; let had = 0;
+                    const sido = /(^|\\s)(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청[남북]|전라[남북]|전북|전남광주|경상[남북]|제주)(특별|광역|통합|도|시|\\s)/g;
+                    for (let n = e, i = 0; n && i < 4; n = n.parentElement, i++) {
+                    const t = (n.innerText || '').trim(); if (t.length > 120) break;
+                    const zips = (t.match(/(?<![\\d-])\\d{5}(?![\\d-])/g) || []).length, areas = (t.match(sido) || []).length;
+                    if (zips > 1 || (!zips && had && areas > had)) break;
+                    had = Math.max(had, areas); out.push(t); } return out; }""")
             except Exception:
                 continue
             for t in texts:
@@ -467,7 +473,7 @@ def find_row(page, wants):
     match = lambda t: sum(place.same_place(w, t) for w in wants)
     best = max(match(t) for _, t in got.values())
     top = [(h, t) for h, t in got.values() if match(t) == best]
-    where = lambda t: (next((w for w in place.words(t) if not re.fullmatch(r"[\d-]+", w)), ""),
+    where = lambda t: (tuple(dict.fromkeys(w for w in place.words(t) if re.search(r"^(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주)$|[시군구읍면]$", w))),
                        tuple(sorted(set(re.findall(r"[가-힣0-9.·]+(?:로|길)\s*\d+(?:-\d+)?(?![\d-])", t)))))
     return top[0] if len({where(t) for _, t in top}) == 1 else (None, "")
 
@@ -1094,7 +1100,7 @@ def register_all(page, orders, sender, notify, confirm=True):
     결과: 주문마다 '' (등록) 또는 None (못 함)"""
     save_downloads(page, notify)
     results = _register_each(page, orders, notify, confirm, (sender or {}).get("weight_kg", ""),
-                             (sender or {}).get("receipt", ""))
+                             (sender or {}).get("receipt", ""), (sender or {}).get("tell"))
     failed = [o["name"] for o, r in zip(orders, results) if r is None]
     if failed:
         notify(f"⚠️ {len(orders)}건 중 {len(failed)}건({', '.join(failed[:5])})이 등록되지 않아 [라벨인쇄] 는 하지 않았어요. "
@@ -1109,7 +1115,8 @@ def register_all(page, orders, sender, notify, confirm=True):
     return results
 
 
-def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
+def _register_each(page, orders, notify, confirm, default_kg="", receipt="", tell=None):
+    tell = tell or (lambda what, o: None)  # 한 건씩 바로 저장하라고 app.py 에 알림
     log = []
     watch_dialogs(page, log)
     results = []
@@ -1130,6 +1137,7 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
                 log.clear()
                 fill_one(page, o, default_kg, receipt)
             log.clear()  # 여기부터는 [등록] 에 대한 알림만
+            tell("clicking", o)  # 여기서 꺼지면 등록됐는지 알 수 없음 → 다시 켤 때 확인하라고 표시
             if confirm:
                 notify(f"✍️ {tag} 입력했어요. 크롬 화면을 확인하고 [등록] 을 눌러 주세요. (15분 기다려요)")
                 ok = wait_user_register(page)
@@ -1138,6 +1146,7 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
                     log.clear()
                     ok = wait_user_register(page)
                 if not ok:
+                    tell("refused", o)  # 아무도 [등록] 을 누르지 않음
                     notify(f"⏸ {tag} 등록을 기다리다 멈췄어요. 남은 주문은 다시 대기로 돌려요.")
                     results += [None] * (len(orders) - len(results))
                     break
@@ -1146,15 +1155,20 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
                 reg_button(page).click()
                 page.wait_for_timeout(2500)
                 if rejected(log):
+                    tell("refused", o)
                     raise RuntimeError(f"우체국이 등록을 받지 않았어요: {rejected(log)}")
             if log:
                 log_step("등록 알림: " + " | ".join(log))
             msg = (" / 알림: " + " | ".join(log)) if log else ""
             notify(f"✅ {tag} 등록{msg}")
             results.append("")
+            tell("registered", o)
         except Exception as e:
             log_step(f"❌ 멈춤: {str(e)[:300]}")
-            dump_form(page, f"{o.get('name', '')} (문제: {e})")
+            try:
+                dump_form(page, f"{o.get('name', '')} (문제: {e})")
+            except Exception:
+                pass
             notify(f"❌ {tag} 입력 중 문제: {e}")
             results.append(None)
             if page.is_closed():  # 크롬이 닫힘 → 남은 주문은 대기로 (다음에 누르면 새 창으로 이어서)
@@ -1165,7 +1179,12 @@ def _register_each(page, orders, notify, confirm, default_kg="", receipt=""):
                 results += [None] * left
                 break
             # 반쯤 입력된 창을 닫고 다음 주문은 새 창에서 (남은 내용이 섞이지 않게)
-            clear_popups(page)
-            close_form(page)
-            clear_popups(page)
+            try:
+                clear_popups(page)
+                close_form(page)
+                clear_popups(page)
+            except Exception as e2:  # 크롬이 꼬임 → 이미 등록된 결과를 잃지 않게 여기서 마침
+                notify(f"⏸ 우체국 화면이 멈춰서 남은 {len(orders) - len(results)}건은 대기로 두었어요: {str(e2)[:80]}")
+                results += [None] * (len(orders) - len(results))
+                break
     return results

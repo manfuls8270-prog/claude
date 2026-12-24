@@ -277,6 +277,10 @@ def missing(order):
     out = [label for k, label in need.items() if not order.get(k)]
     if order.get("address") and order.get("addr_ok") is False:
         out.append("주소 확인")
+    if order.get("mixed"):
+        out.append("여러 주문이 섞임")
+    if order.get("maybe"):
+        out.append("이미 등록됐는지 우체국 목록 확인")
     return out
 
 
@@ -289,11 +293,48 @@ def clean(text):
 CODE_LINE = re.compile(r"^\s*[A-Za-z]{1,2}\d{1,4}\s*(?:/\s*\d*)?\s*$")  # 'K5/', 'K4/0084' 만 적힌 줄 = 주문의 머리
 
 
+def _kind(line):
+    """줄의 종류: 주소 a, 전화 p, 둘 다 ap, 그 밖 ''"""
+    a = bool(REGION.search(line) or CITY.search(line) or ROADONLY.search(line))
+    return ("a" if a else "") + ("p" if find_phone(line) else "")
+
+
+def _is_name(line):
+    return bool(NAME.match(line.strip())) and not re.search(PLACE + r"|토마토|\d", line) and not _kind(line)
+
+
+def split_repeat(chunk):
+    """빈 줄 없이 이어 붙인 여러 주문을 주소·전화가 되풀이되는 자리에서 나눕니다. (나눈 것들, 확실한지)
+    모든 조각에 주소와 전화가 하나씩 있을 때만 나누고, 어디서 나눌지 모르면 그대로 두고 False."""
+    lines = [l for l in chunk.splitlines() if l.strip()]
+    tels = {re.sub(r"\D", "", find_phone(l).group(0)) for l in lines if find_phone(l)}
+    n_addr = sum("a" in _kind(l) for l in lines)
+    if len(tels) < 2 or n_addr < 2:
+        return [chunk], True
+    head = _kind(lines[0]) or ("n" if _is_name(lines[0]) else "")
+    parts = [[]]
+    for i, l in enumerate(lines):
+        k = _kind(l) or ("n" if _is_name(l) else "")
+        have = "".join(_kind(x) for x in parts[-1])
+        if head and k == head and "a" in have and "p" in have:
+            parts.append([])
+        parts[-1].append(l)
+    whole = lambda p: sum("a" in _kind(x) for x in p) == 1 and sum("p" in _kind(x) for x in p) == 1
+    if len(parts) > 1 and all(whole(p) for p in parts):
+        return ["\n".join(p) for p in parts], True
+    return [chunk], False
+
+
 def split_by_code(text):
     """'K5/' 처럼 주문 번호만 적힌 줄이 주문마다 맨 위에 있으면 그 줄부터 새 주문으로 나눕니다."""
     lines = text.splitlines()
     full = [l for l in lines if l.strip()]
-    if not full or (CODE_LINE.match(full[-1]) and not CODE_LINE.match(full[0])):  # 번호를 주문 끝에 적는 경우는 나누지 않음
+    first = next((i for i, l in enumerate(full) if CODE_LINE.match(l)), None)
+    if first is None:
+        return [text]
+    last = max(i for i, l in enumerate(full) if CODE_LINE.match(l))
+    tail = "".join(_kind(l) for l in full[last:])
+    if any(_kind(l) for l in full[:first]) and not ("a" in tail and "p" in tail):  # 번호를 주문 가운데·끝에 적은 글
         return [text]
     parts = [[]]
     for l in lines:
@@ -341,9 +382,11 @@ def parse(text, products=(), default_item=""):
                 merged[-1] = p + "\n" + c
                 continue
         merged.append(c)
-    chunks = merged
-    for chunk in chunks:
+    chunks = [(c, sure) for m in merged for cs, sure in [split_repeat(m)] for c in cs]
+    for chunk, sure in chunks:
         o = parse_one(chunk, products)
+        if not sure:  # 여러 주문이 섞였는데 나누지 못함 → 빨간 줄로 두고 사람이 봄
+            o["mixed"] = True
         if not o["item"]:
             o["item"] = default_item
         orders.append(o)

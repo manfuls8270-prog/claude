@@ -16,21 +16,16 @@
 - `check.py` / `점검하기.bat`: 설치·설정·텔레그램 연결 점검.
 - `설치하기.bat`, `실행하기.bat`(pyw app.py), `녹화하기.bat`(playwright codegen).
 
-- 표 색깔: 빨강=확인필요(missing), 주황=주소 자동수정(addr_orig 있고 addr_confirmed 없음, 편집창 저장 시 해제), 파랑=처리중, 회색=완료. 표 위에 색깔 설명 줄.
+- 표 색깔: 빨강=확인필요(missing), 주황=주소 자동수정(addr_orig 있고 addr_confirmed 없음, 편집창 저장 시 해제), 파랑=처리중. 등록이 끝난 주문은 접수 목록(접수기록.json)에 적은 뒤 표에서 지움. 표 위에 색깔 설명 줄.
 
 ## 현재 상태 (완료)
 - 파이썬 3.14, 부품 설치 완료. 텔레그램 봇 @songjang_print_auto_bot 연결 완료.
 - 단체방 "프린터 송장 출력방" 등록 완료. 단체방에서는 전화번호나 주소가 있는 글만 주문으로 받음.
 
-## 다음 할 일
-0. (v27, 2026-12-15) 사용자 PC에서 실제 확인할 것:
-   - 우체국 우편번호 검색: 주소 뒷부분(원화로 123)부터 검색 → '총건수' 읽기(result_count) → 결과 줄 클릭(click_result) → 상세주소. 실제 사이트에서 총건수 글자·결과 줄 클릭이 되는지.
-   - 자동 로그인([우체국 로그인] 버튼 → config.ini [epost]), 라벨 인쇄 버튼(오늘 사용자가 녹화함 → 녹화보내기.bat 로 받기).
-   - 네이버 지역 검색 보조(config [address] naver_client_id/secret, 선택), 로고(logo.png 는 로컬에만), 체크 칸/전체 선택.
-1. **우체국 사이트 자동 입력 완성**: 사용자가 출력 순서를 알려 주기로 함(화면 캡처 + 설명, 또는 `녹화하기.bat`).
-   그걸로 `epost_steps.py` 의 is_logged_in / login / wait_for_login / register_and_print 를 채우고 READY = True.
-   로그인은 아이디/비번 방식. 버튼은 화면 글자 기준(get_by_role / get_by_text)으로 찾을 것.
-2. `config.ini` 의 [sender] 보내는 분 정보가 아직 견본 값 → 실제 값으로 채우도록 안내.
+## 문제가 생겼을 때의 처리 (v93)
+- 두 번 접수 방지: epost_steps 가 한 건마다 `tell("clicking"/"registered"/"refused")` 을 보내고 app.py 가 바로 orders.json 의 `step` 에 저장. 도중에 꺼지면 `settle()` 이 등록된 것은 완료, [등록] 을 누르던 것은 `maybe`(빨간 줄, 저장을 누르면 풀림)로 둠.
+- `mixed`: 여러 주문이 섞였는데 나누지 못한 줄(빨간 줄). `poll()` 은 소식 하나에서 오류가 나도 계속 돎. orders.json 은 임시 파일로 바꿔치기 + `.bak`.
+- 카카오가 안 되면 juso(정부 주소) → 네이버로 이어 찾음. 주소 한 건은 `MAX_SEC` 초까지만.
 
 ## 지켜야 할 것
 - **송장 1장 = 최대 10kg** (5kg 상자 2개를 묶어 송장 1장). 10kg 넘는 주문은 10kg씩 송장을 여러 장 (20kg→2장, 40kg→4장, 25kg→10·10·5). app.py split_boxes / split_in_table, config [order] box_max = 10.

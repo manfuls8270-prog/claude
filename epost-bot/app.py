@@ -263,10 +263,16 @@ class Telegram(threading.Thread):
                 res = self.call("getUpdates", **params)
                 for u in res.get("result", []):
                     self.offset = u["update_id"] + 1
-                    if u.get("callback_query"):
-                        self.handle_button(u["callback_query"])
-                    else:
-                        self.handle(u.get("message") or {})
+                    try:
+                        if u.get("callback_query"):
+                            self.handle_button(u["callback_query"])
+                        else:
+                            self.handle(u.get("message") or {})
+                    except Exception as e:  # 이 글 하나 때문에 다음 주문까지 못 받는 일이 없게. 무엇이 빠졌는지는 꼭 알림
+                        traceback.print_exc()
+                        text = ((u.get("message") or {}).get("text") or "").strip()
+                        if text:
+                            self.ui_q.put(("notify", f"❌ 텔레그램 글을 처리하지 못했어요. 표에 없으면 붙여넣기로 넣어 주세요: {text[:200]} ({e.__class__.__name__})"))
             except Exception:
                 time.sleep(5)
 
@@ -382,7 +388,9 @@ class Worker(threading.Thread):
                             o["jibun"] = af.lookup_jibun(o.get("address", ""), self.cfg["kakao"])
                         if o.get("jibun") and not o.get("verified"):
                             o["verified"] = [o["jibun"]]
-                nums = self.ep.issue(orders, self.cfg["sender"], note) or []
+                # 한 건 등록될 때마다 바로 저장 → 중간에 꺼져도 같은 주문을 두 번 접수하지 않음
+                sender = dict(self.cfg["sender"], tell=lambda what, o: self.ui_q.put(("step", what, o.get("id"))))
+                nums = self.ep.issue(orders, sender, note) or []
                 self.ui_q.put(("done", ids, nums))
             except NotReady:
                 path = save_excel(orders, "출력대기")
@@ -732,6 +740,10 @@ class App:
         except Exception:
             traceback.print_exc()
         self.refresh()
+        try:
+            self.after_stop()
+        except Exception:
+            traceback.print_exc()
         self.root.after(200, self.poll)
         threading.Thread(target=self.check_update, daemon=True).start()
         threading.Thread(target=make_shortcut, daemon=True).start()
@@ -771,20 +783,39 @@ class App:
 
     # 저장/불러오기
     def load_orders(self):
-        try:
-            data = json.loads(ORDERS_FILE.read_text(encoding="utf-8"))
-            for o in data:
-                if o.get("status") == "처리중":
-                    o["status"] = "대기"
-            return data
-        except Exception:
-            return []
+        for f in (ORDERS_FILE, ORDERS_FILE.with_name(ORDERS_FILE.name + ".bak")):  # 파일이 깨졌으면 바로 앞 저장본으로
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                for o in data:
+                    self.settle(o)
+                return data
+            except Exception:
+                continue
+        return []
+
+    @staticmethod
+    def settle(o):
+        """등록하다 멈춘 주문의 상태를 정합니다. 이미 등록된 것은 완료, 알 수 없으면 확인할 때까지 등록하지 않음."""
+        if o.get("status") != "처리중":
+            return
+        step = o.pop("step", "")
+        o["status"] = "완료" if step == "registered" else "대기"
+        if step == "registered":
+            o["late"] = True  # 접수 목록에 아직 안 적음
+        if step == "clicking":  # [등록] 을 누르는 중에 멈춤 → 등록됐을 수도 있음
+            o["maybe"] = True
 
     def save_orders(self):
-        try:
-            ORDERS_FILE.write_text(json.dumps(self.orders, ensure_ascii=False, indent=1), encoding="utf-8")
-        except Exception:
-            pass
+        try:  # 다 쓴 뒤 바꿔치기 → 쓰다가 꺼져도 주문이 사라지지 않음
+            tmp = ORDERS_FILE.with_name(ORDERS_FILE.name + ".tmp")
+            tmp.write_text(json.dumps(self.orders, ensure_ascii=False, indent=1), encoding="utf-8")
+            if ORDERS_FILE.exists():
+                shutil.copyfile(ORDERS_FILE, ORDERS_FILE.with_name(ORDERS_FILE.name + ".bak"))
+            os.replace(tmp, ORDERS_FILE)
+        except Exception as e:
+            traceback.print_exc()
+            if hasattr(self, "status"):
+                self.say(f"⚠️ 주문을 저장하지 못했어요 (디스크·백신 확인): {e}")
         self.sync_obsidian()
 
     def sync_obsidian(self):
@@ -1190,7 +1221,7 @@ class App:
             elif o["status"] == "처리중":
                 tag = "busy"
             elif op.missing(o):
-                tag, vals["status"] = "bad", "⚠ 확인필요"
+                tag, vals["status"] = "bad", "⚠ 등록됐나?" if o.get("maybe") else "⚠ 주문섞임" if o.get("mixed") else "⚠ 확인필요"
             elif o.get("addr_orig") and not o.get("addr_confirmed"):
                 tag, vals["status"] = "fixed", "✏ 주소수정"
                 vals["memo"] = ((vals["memo"] + " · ") if vals["memo"] else "") + "원래: " + o["addr_orig"]
@@ -1533,6 +1564,12 @@ class App:
             tk.Label(win, text="보낸 주소", bg=CARD, fg=MUTE).grid(row=r, column=0, sticky="e", padx=8, pady=2)
             tk.Label(win, text=sent, bg=CARD, fg=MUTE).grid(row=r, column=1, sticky="w", padx=8, pady=2)
             r += 1
+        why = ("우체국 목록에 이 주문이 이미 있는지 봐 주세요. 있으면 지우고, 없으면 [저장] 을 누르세요." if o.get("maybe") else
+               "여러 주문이 한 줄에 섞였어요. 주문마다 빈 줄을 넣어 다시 붙여 넣거나, 내용을 고친 뒤 [저장] 하세요." if o.get("mixed") else "")
+        if why:
+            tk.Label(win, text="확인할 것", bg=CARD, fg=BAD_FG).grid(row=r, column=0, sticky="e", padx=8, pady=2)
+            tk.Label(win, text=why, bg=CARD, fg=BAD_FG).grid(row=r, column=1, sticky="w", padx=8, pady=2)
+            r += 1
         cands = o.get("addr_cands") or []
         if cands:  # 주소 후보: 누르면 주소·우편번호 칸에 들어감
             tk.Label(win, text="주소 후보", bg=CARD, fg=ACCENT, font=(FONT[0], 10, "bold")).grid(row=r, column=0, sticky="ne", padx=8, pady=(10, 4))
@@ -1559,6 +1596,8 @@ class App:
             if o.get("address") != before and ents["zip"].get() == shown["zip"]:
                 o["zip"] = ""  # 주소를 바꿨으면 앞 주소의 우편번호는 지움
             o["addr_confirmed"] = True  # 사람이 확인했으니 주황 표시 끔
+            for k in ("mixed", "maybe"):  # 섞인 주문·이미 등록됐는지도 보고 저장한 것
+                o.pop(k, None)
             if o.get("address") != before:  # 똑같은 글이 다시 오면 사장님이 고른 주소를 쓰도록 기억
                 for k in ("jibun", "road", "verified"):
                     o.pop(k, None)
@@ -1664,6 +1703,7 @@ class App:
                 return
         for o in waiting:
             o["status"] = "처리중"
+            o.pop("step", None)
             self.checked.discard(o["id"])
         self.save_orders()
         self.refresh()
@@ -1697,140 +1737,175 @@ class App:
 
     # 다른 일꾼(텔레그램, 우체국)이 보낸 소식 처리
     def poll(self):
+        """소식을 하나씩 처리합니다. 하나에서 오류가 나도 멈추지 않고 다음 소식을 받습니다."""
         try:
-            while True:
+            for _ in range(200):
                 m = self.ui_q.get_nowait()
-                kind = m[0]
-                if kind == "upd_avail":
-                    self.up_btn.config(text="★ 새 버전 받기")
-                    self.say(f"새 버전이 있어요. 오른쪽 아래 [★ 새 버전 받기] 를 눌러 주세요. {m[1]}")
-                elif kind == "upd_done":
-                    self.up_btn.config(state="normal", text="업데이트")
-                    if m[1]:
-                        if messagebox.askyesno("업데이트 완료", f"새 버전으로 바꿨어요. ({m[2]})\n\n지금 프로그램을 다시 켤까요?"):
-                            self.restart()
-                            return
-                        self.say("업데이트 완료. 프로그램을 다시 켜면 적용돼요.")
-                    else:
-                        self.say(f"이미 최신 버전이에요. (버전 {getattr(self, 'version', '?')})")
-                elif kind == "upd_fail":
-                    self.up_btn.config(state="normal", text="업데이트")
-                    self.say(f"업데이트를 받지 못했어요 (인터넷 확인): {m[1]}")
-                elif kind == "tg":
-                    on = m[1].startswith("🟢")
-                    txt = m[1].replace("🟢 ", "").replace("❌ ", "")
-                    self.tg_label.config(text=("●  " if on else "○  ") + txt,
-                                         fg=OK_DOT if on else (BAD_FG if m[1].startswith("❌") else MUTE))
-                elif kind == "add":
-                    self.add_orders(m[1], m[2])
-                    if not m[1]:  # 모두 이미 있던 주문
-                        continue
-                    bad = sum(1 for o in m[1] if op.missing(o))
-                    fixed = sum(1 for o in m[1] if o.get("addr_orig"))
-                    msg = f"주문 {len(m[1])}건이 들어왔어요 ({m[2]})."
-                    if fixed:
-                        msg += f" 주소 {fixed}건은 자동으로 고쳤어요(주황색 줄 — 맞는지 확인)."
-                    if bad:
-                        msg += f" 빨간 줄 {bad}건은 확인이 필요해요. 두 번 눌러 고쳐 주세요."
-                    err = next((o["addr_err"] for o in m[1] if o.get("addr_err")), "")
-                    if err:
-                        msg += f"  ⚠️ 주소 확인 실패: {err} — '점검하기' 로 확인해 주세요."
-                    self.say(msg)
-                    if m[2].startswith("텔레그램"):
-                        self.root.bell()
-                elif kind == "pick":
-                    _, oid, idx, cid, mid = m
-                    same = [x for x in self.orders if x["id"] == oid or x["id"].startswith(oid + "_")]
-                    o = same[0] if same else None
-                    if o and idx >= 0 and all([af.pick(x, idx) for x in same]):
-                        txt = f"✅ {o['name']} 님 주소: {o['address']} ({o.get('zip', '')})"
-                    elif o:
-                        txt = f"✋ {o['name']} 님 주소는 컴퓨터에서 고쳐 주세요."
-                    else:
-                        txt = "이미 처리했거나 지운 주문이에요."
-                    self.save_orders()
-                    self.refresh()
-                    self.say(txt)
-                    if self.tg and mid:
-                        try:
-                            self.tg.call("editMessageText", chat_id=cid, message_id=mid, text=txt)
-                        except Exception:
-                            self.tg.send(cid, txt)
-                elif kind == "rechecked":
-                    self.save_orders()
-                    self.refresh()
-                    if m[1]:
-                        self.say(" / ".join(m[1]))
-                elif kind == "tg_sent":
-                    self.say("텔레그램에 표를 올렸어요." if m[1] else "❌ 텔레그램에 표를 올리지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.")
-                    if m[2].winfo_exists():
-                        m[2].config(state="normal")
-                elif kind == "print":
-                    self.print_waiting(chat_id=m[1])
-                elif kind == "status_req" and self.tg:
-                    w = sum(o["status"] == "대기" for o in self.orders)
-                    d = sum(o["status"] == "완료" for o in self.orders)
-                    self.tg.send(m[1], f"출력 대기 {w}건 · 완료 {d}건")
-                elif kind == "notify":
-                    self.say(m[1])
-                    if m[1][:1] in ("❌", "⚠", "⏸"):
-                        self.problem(m[1])
-                    # 진행·문제·로그인 소식은 앱 화면에만. 텔레그램에는 라벨 인쇄까지 끝났을 때 한 번만 (아래 done)
-                    if m[1].startswith("🖨 라벨 인쇄를 마쳤어요"):
-                        self.printed = True
-                elif kind in ("done", "not_ready", "error"):
-                    ids = m[1]
-                    byid = {o["id"]: o for o in self.orders}
-                    if kind == "done":
-                        nums = list(m[2]) + [None] * len(ids)
-                        ok, taken = 0, []
-                        try:  # 접수 목록 기능이 생기기 전 완료 건을 처음 한 번 옮김
-                            import history
-                            history.import_old(self.orders)
-                        except Exception:
-                            traceback.print_exc()
-                        for i, oid in enumerate(ids):
-                            if oid in byid:
-                                if nums[i] is None:
-                                    byid[oid]["status"] = "대기"
-                                else:
-                                    byid[oid].update(status="완료", tracking=nums[i])
-                                    ok += 1
-                                    taken.append(dict(byid[oid]))
-                        left = len(ids) - ok
-                        msg = f"✅ 우체국 등록 {ok}건 완료" + (f" · {left}건은 다시 대기로 돌렸어요" if left else "")
-                        try:
-                            history.add(taken, (self.cfg.get("sender") or {}).get("receipt", ""))
-                            self.drop_done()  # 접수 목록에 적힌 뒤에만 표에서 지움
-                            if taken:
-                                msg += " (표에서 지웠어요 → [접수 목록]에서 볼 수 있어요)"
-                        except Exception as e:
-                            msg += f" · ⚠️ 접수 목록에 적지 못했어요: {e}"
-                    elif kind == "not_ready":
-                        for oid in ids:
-                            if oid in byid:
-                                byid[oid]["status"] = "대기"
-                        msg = (f"📄 우체국 자동 입력은 아직 준비 중이에요. 주문 {len(ids)}건을 엑셀로 저장했어요: {m[2].name}")
-                        open_path(SAVE_DIR)
-                    else:
-                        for oid in ids:
-                            if oid in byid:
-                                byid[oid]["status"] = "대기"
-                        msg = f"❌ 출력 중 문제가 생겼어요: {m[2]} — 주문은 다시 대기로 돌려놨어요."
-                    if kind == "done" and self.printed and taken:
-                        self.tg_all(f"✅ 송장 라벨 인쇄 완료 · {len(taken)}장")
-                    self.printed = False
-                    self.save_orders()
-                    self.refresh()
-                    if kind == "error":
-                        self.problem(msg)
-                    elif self.problems:  # 결과 줄에 가려져 이유를 못 보는 일이 없게 마지막 문제를 함께
-                        msg += "  |  " + self.problems[0] + (f" (외 {len(self.problems) - 1}건 → 문제기록.txt)" if len(self.problems) > 1 else "")
-                    self.problems = []
-                    self.say(msg)  # 결과는 앱 화면에만 (텔레그램에는 보내지 않음)
+                try:
+                    if self.on_news(m) == "restart":
+                        return
+                except Exception as e:
+                    traceback.print_exc()
+                    self.problem(f"❌ 화면 처리 중 오류 ({m[0]}): {e.__class__.__name__}: {e}")
+                    self.say(f"⚠️ 처리 중 오류가 있었지만 계속 돌아가요. 문제기록.txt 에 남겼어요. ({e})")
         except queue.Empty:
             pass
         self.root.after(300, self.poll)
+
+    def record(self, taken):
+        """등록된 주문을 접수 목록에 적고 표에서 지웁니다. 결과 글을 돌려줌"""
+        try:
+            import history
+            history.import_old([o for o in self.orders if o not in taken])  # 접수 목록 기능이 생기기 전 완료 건을 처음 한 번 옮김
+        except Exception:
+            traceback.print_exc()
+        try:
+            import history
+            saved = {r.get("id") for r in history.load() if r.get("id")}
+            history.add([dict(o) for o in taken if o["id"] not in saved], (self.cfg.get("sender") or {}).get("receipt", ""))
+            self.drop_done()  # 접수 목록에 적힌 뒤에만 표에서 지움
+            return " (표에서 지웠어요 → [접수 목록]에서 볼 수 있어요)" if taken else ""
+        except Exception as e:
+            return f" · ⚠️ 접수 목록에 적지 못했어요: {e}"
+
+    def after_stop(self):
+        """켤 때: 지난번 등록 도중 꺼졌으면, 등록된 주문은 접수 목록으로 옮기고 확인할 것을 알려 줍니다."""
+        done = [o for o in self.orders if o.pop("late", None)]
+        check = [o["name"] for o in self.orders if o.get("maybe")]
+        note = self.record(done) if done else ""
+        if done:
+            self.save_orders()
+            self.refresh()
+        if done or check:
+            msg = f"지난번 등록 도중에 꺼졌어요. 이미 등록된 {len(done)}건은 다시 등록하지 않아요{note}."
+            if check:
+                msg += f" ⚠️ {', '.join(check[:3])} 은(는) 우체국 목록에 있는지 보고, 없으면 두 번 눌러 [저장] 하세요."
+            self.problem(msg)
+            self.problems = []
+            self.say(msg)
+
+    def on_news(self, m):
+        kind = m[0]
+        if kind == "upd_avail":
+            self.up_btn.config(text="★ 새 버전 받기")
+            self.say(f"새 버전이 있어요. 오른쪽 아래 [★ 새 버전 받기] 를 눌러 주세요. {m[1]}")
+        elif kind == "upd_done":
+            self.up_btn.config(state="normal", text="업데이트")
+            if m[1]:
+                if messagebox.askyesno("업데이트 완료", f"새 버전으로 바꿨어요. ({m[2]})\n\n지금 프로그램을 다시 켤까요?"):
+                    self.restart()
+                    return "restart"
+                self.say("업데이트 완료. 프로그램을 다시 켜면 적용돼요.")
+            else:
+                self.say(f"이미 최신 버전이에요. (버전 {getattr(self, 'version', '?')})")
+        elif kind == "upd_fail":
+            self.up_btn.config(state="normal", text="업데이트")
+            self.say(f"업데이트를 받지 못했어요 (인터넷 확인): {m[1]}")
+        elif kind == "tg":
+            on = m[1].startswith("🟢")
+            txt = m[1].replace("🟢 ", "").replace("❌ ", "")
+            self.tg_label.config(text=("●  " if on else "○  ") + txt,
+                                 fg=OK_DOT if on else (BAD_FG if m[1].startswith("❌") else MUTE))
+        elif kind == "add":
+            self.add_orders(m[1], m[2])
+            if not m[1]:  # 모두 이미 있던 주문
+                return
+            bad = sum(1 for o in m[1] if op.missing(o))
+            fixed = sum(1 for o in m[1] if o.get("addr_orig"))
+            msg = f"주문 {len(m[1])}건이 들어왔어요 ({m[2]})."
+            if fixed:
+                msg += f" 주소 {fixed}건은 자동으로 고쳤어요(주황색 줄 — 맞는지 확인)."
+            if bad:
+                msg += f" 빨간 줄 {bad}건은 확인이 필요해요. 두 번 눌러 고쳐 주세요."
+            err = next((o["addr_err"] for o in m[1] if o.get("addr_err")), "")
+            if err:
+                msg += f"  ⚠️ 주소 확인 실패: {err} — '점검하기' 로 확인해 주세요."
+            self.say(msg)
+            if m[2].startswith("텔레그램"):
+                self.root.bell()
+        elif kind == "pick":
+            _, oid, idx, cid, mid = m
+            same = [x for x in self.orders if x["id"] == oid or x["id"].startswith(oid + "_")]
+            o = same[0] if same else None
+            if o and idx >= 0 and all([af.pick(x, idx) for x in same]):
+                txt = f"✅ {o['name']} 님 주소: {o['address']} ({o.get('zip', '')})"
+            elif o:
+                txt = f"✋ {o['name']} 님 주소는 컴퓨터에서 고쳐 주세요."
+            else:
+                txt = "이미 처리했거나 지운 주문이에요."
+            self.save_orders()
+            self.refresh()
+            self.say(txt)
+            if self.tg and mid:
+                try:
+                    self.tg.call("editMessageText", chat_id=cid, message_id=mid, text=txt)
+                except Exception:
+                    self.tg.send(cid, txt)
+        elif kind == "rechecked":
+            self.save_orders()
+            self.refresh()
+            if m[1]:
+                self.say(" / ".join(m[1]))
+        elif kind == "tg_sent":
+            self.say("텔레그램에 표를 올렸어요." if m[1] else "❌ 텔레그램에 표를 올리지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.")
+            if m[2].winfo_exists():
+                m[2].config(state="normal")
+        elif kind == "print":
+            self.print_waiting(chat_id=m[1])
+        elif kind == "status_req" and self.tg:
+            w = sum(o["status"] == "대기" for o in self.orders)
+            d = sum(o["status"] == "완료" for o in self.orders)
+            self.tg.send(m[1], f"출력 대기 {w}건 · 완료 {d}건")
+        elif kind == "notify":
+            self.say(m[1])
+            if m[1][:1] in ("❌", "⚠", "⏸"):
+                self.problem(m[1])
+            # 진행·문제·로그인 소식은 앱 화면에만. 텔레그램에는 라벨 인쇄까지 끝났을 때 한 번만 (아래 done)
+            if m[1].startswith("🖨 라벨 인쇄를 마쳤어요"):
+                self.printed = True
+        elif kind == "step":
+            for o in self.orders:
+                if o["id"] == m[2] and o.get("status") == "처리중":
+                    o["step"] = "" if m[1] == "refused" else m[1]
+                    self.save_orders()
+        elif kind in ("done", "not_ready", "error"):
+            ids = m[1]
+            byid = {o["id"]: o for o in self.orders}
+            if kind == "done":
+                for oid, num in zip(ids, list(m[2]) + [None] * len(ids)):
+                    if oid in byid and num is not None:
+                        byid[oid].update(status="완료", tracking=num)
+                        byid[oid].pop("step", None)
+            taken = [byid[i] for i in ids if i in byid and byid[i]["status"] == "완료"]
+            for oid in ids:  # 나머지는 대기로. 등록까지 끝난 것이 확인된 건은 완료, 알 수 없는 건은 빨간 줄
+                if oid in byid and byid[oid]["status"] == "처리중":
+                    self.settle(byid[oid])
+                    if byid[oid].pop("late", None):
+                        taken.append(byid[oid])
+            maybe = [byid[i]["name"] for i in ids if i in byid and byid[i].get("maybe")]
+            left = len(ids) - len(taken)
+            if kind == "done":
+                msg = f"✅ 우체국 등록 {len(taken)}건 완료" + (f" · {left}건은 다시 대기로 돌렸어요" if left else "")
+            elif kind == "not_ready":
+                msg = (f"📄 우체국 자동 입력은 아직 준비 중이에요. 주문 {len(ids)}건을 엑셀로 저장했어요: {m[2].name}")
+                open_path(SAVE_DIR)
+            else:
+                msg = f"❌ 출력 중 문제가 생겼어요: {m[2]} — " + (f"등록된 {len(taken)}건은 완료로 두고, " if taken else "") + f"{left}건은 다시 대기로 돌려놨어요."
+            if taken:
+                msg += self.record(taken)
+            if maybe:
+                msg += f" ⚠️ {', '.join(maybe[:3])} 은(는) 우체국 목록에 있는지 먼저 보고, 없으면 두 번 눌러 [저장] 하세요."
+            if kind == "done" and self.printed and taken:
+                self.tg_all(f"✅ 송장 라벨 인쇄 완료 · {len(taken)}장")
+            self.printed = False
+            self.save_orders()
+            self.refresh()
+            if kind == "error":
+                self.problem(msg)
+            elif self.problems:  # 결과 줄에 가려져 이유를 못 보는 일이 없게 마지막 문제를 함께
+                msg += "  |  " + self.problems[0] + (f" (외 {len(self.problems) - 1}건 → 문제기록.txt)" if len(self.problems) > 1 else "")
+            self.problems = []
+            self.say(msg)  # 결과는 앱 화면에만 (텔레그램에는 보내지 않음)
 
 
 def make_shortcut():

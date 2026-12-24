@@ -9,6 +9,7 @@ config.ini 의 [address] kakao_rest_key 가 있어야 동작합니다(없으면 
 import difflib
 import json
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -293,11 +294,14 @@ def building_name(detail):
     return ""
 
 
+MAX_SEC = 20  # 주소 한 건을 카카오에서 찾는 데 쓰는 시간 (오타 주소에서 오래 기다리지 않게)
+
+
 def _candidates(key, base, max_calls=60, detail=""):
     """여러 방법으로 검색해서 후보 [(도로명주소, 지번주소, 우편번호)] 를 모읍니다.
     1) 그대로  2) 장소(키워드) 검색  3) 도로 이름을 한 글자씩 줄여 검색
     4) 주변에서 찾은 도로 이름 + 건물번호로 다시 검색  5) 뒤 낱말을 줄여 검색"""
-    out, seen_q, calls = [], set(), [0]
+    out, seen_q, calls, down, until = [], set(), [0], [], time.time() + MAX_SEC
     by_building = set()  # 건물 이름으로 찾은 주소
     jibun_only = []
     num = _num(base)
@@ -317,7 +321,7 @@ def _candidates(key, base, max_calls=60, detail=""):
                 out.append((d["road_address_name"], d.get("address_name", ""), ""))
 
     def ask(kind, q, **kw):
-        if not q or (kind, q) in seen_q or calls[0] >= max_calls:
+        if not q or (kind, q) in seen_q or calls[0] >= max_calls or down or time.time() > until:
             return
         seen_q.add((kind, q))
         calls[0] += 1
@@ -325,7 +329,9 @@ def _candidates(key, base, max_calls=60, detail=""):
             docs = _get(kind, key, query=q, **kw)
         except Exception as e:
             if calls[0] == 1:
-                raise  # 첫 질문부터 실패 = 키/인터넷 문제
+                if not (JUSO or NAVER[0]):
+                    raise  # 첫 질문부터 실패 = 키/인터넷 문제
+                down.append(e)  # 카카오가 안 되면 정부 도로명주소·네이버로 이어서 찾음
             docs = []
             _log(f"  ! {kind} '{q}' 실패: {e}")
         _log(f"  {kind:7} '{q}' → {len(docs)}건")
@@ -368,6 +374,9 @@ def _candidates(key, base, max_calls=60, detail=""):
                     ask("address", re.sub(r"\s+", " ", base.replace(new, old)).strip(), analyze_type="similar", size=10)
                     if good():
                         break
+        moved = {"전남": "전남광주통합특별시", "광주": "전남광주통합특별시"}.get(place._word(words[0]))
+        if moved and words[0] not in ("광주시", moved):
+            ask("address", " ".join([moved] + words[1:]), analyze_type="similar", size=10)
     # 도·시 이름을 잘못 썼을 수 있으니 (경북 밀양시 → 경남) 앞 낱말을 빼고 '시·군 + 도로 + 번호', '도로 + 번호' 로도
     if not good() and road_w and num:
         for k in range(1, len(area) + 1):
@@ -496,6 +505,8 @@ def _candidates(key, base, max_calls=60, detail=""):
                 out.append((r, j, z))
             if good():
                 break
+    if down and not good():
+        raise down[0]
     if not out:  # 뒤에서부터 한 낱말씩 줄여 가며 다시
         for n in range(len(words) - 1, 1, -1):
             ask("address", " ".join(words[:n]), analyze_type="similar", size=10)
@@ -507,7 +518,7 @@ def _candidates(key, base, max_calls=60, detail=""):
         if road in done:
             continue
         done.add(road)
-        if not zipc and calls[0] < max_calls + 6:
+        if not zipc and calls[0] < max_calls + 6 and not down:
             try:
                 calls[0] += 1
                 docs = _get("address", key, query=road, size=1)
@@ -575,7 +586,15 @@ def check(order, key):
         order["address"], order["zip"] = known[0], known[1] or order.get("zip", "")
         order["addr_ok"], order["addr_known"] = True, True
         order.pop("addr_cands", None)
-        order["verified"] = [split_base(known[0])[0]]
+        base = split_base(known[0])[0]
+        order["verified"] = [base] if place.has_town(base) else []  # 시·군·구 없는 글로는 아무 도시나 고르게 되므로 뺌
+        new = dict(address=known[0])
+        if not place.remembered(known[0]):  # 고르신 주소의 도로명·지번·우편번호도 채워 우체국에서 잘 찾게 함
+            check(new, key)
+        if new.get("addr_ok"):
+            order["verified"] = new.get("verified") or order["verified"]
+            order["zip"] = new.get("zip") or order["zip"]
+            order["jibun"] = new.get("jibun", "")
         return f"✏️ 전에 확인하신 주소로 넣었어요: {known[0]}"
     base, detail = split_base(order["address"])
     # '다라동 34-5 가나길12' 처럼 지번 뒤에 도로명 주소를 또 적은 경우: 뒤의 도로명은 상세주소가 아님
@@ -671,7 +690,12 @@ def check(order, key):
 def check_all(orders, key):
     notes = []
     for i, o in enumerate(orders, 1):
-        n = check(o, key)
+        try:
+            n = check(o, key)
+        except Exception as e:  # 한 건의 문제로 다른 주문까지 못 받는 일이 없게
+            o["addr_ok"], o["addr_err"] = None, f"주소 확인 중 오류 ({e.__class__.__name__})"
+            n = f"⚠️ 주소 확인 실패: {o['addr_err']}"
+            _log(f"  ! 확인 중 오류: {e!r}")
         if n:
             notes.append(f"[{i}] {n}" if len(orders) > 1 else n)
     return notes
