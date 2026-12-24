@@ -1746,18 +1746,9 @@ class App:
                 self.ui_q.put(("upd_fail", str(e) or e.__class__.__name__))
         threading.Thread(target=work, daemon=True).start()
 
-    def restart(self):
-        global LOCK
-        try:
-            if LOCK:
-                LOCK.close()
-        except Exception:
-            pass
-        exe = sys.executable
-        if sys.platform == "win32" and exe.lower().endswith("python.exe"):
-            exe = exe[:-10] + "pythonw.exe"
-        small = ["--min"] if self.root.state() == "iconic" else []  # 내려 둔 창은 내려진 채로
-        subprocess.Popen([exe, str(HERE / "app.py")] + small, cwd=str(HERE))
+    def restart(self, quiet=False):
+        """다시 켭니다. quiet = 자동 업데이트: 컴퓨터를 쓰는 사람을 방해하지 않게 작업 표시줄에 내려진 채로"""
+        relaunch(quiet or self.root.state() == "iconic")
         self.root.destroy()
 
     # 출력
@@ -1877,7 +1868,7 @@ class App:
                 if ver > updater.local_version():
                     self.save_orders()
                     updater.apply(data, note)
-                    self.restart()
+                    self.restart(quiet=True)
                     return "restart"
         elif kind == "upd_avail":
             self.up_btn.config(text="★ 새 버전 받기")
@@ -2029,12 +2020,20 @@ def single_instance():
 LOCK = None
 
 
-def relaunch():
+def relaunch(small=False):
+    """프로그램을 새로 켭니다. 검은 창(터미널)이 뜨지 않게 pythonw 로."""
     global LOCK
-    if LOCK:
-        LOCK.close()
-        LOCK = None
-    subprocess.Popen([sys.executable, str(HERE / "app.py")], cwd=str(HERE))
+    try:
+        if LOCK:
+            LOCK.close()
+    except Exception:
+        pass
+    LOCK = None
+    exe = Path(sys.executable)
+    if sys.platform == "win32" and exe.name.lower() == "python.exe" and exe.with_name("pythonw.exe").exists():
+        exe = exe.with_name("pythonw.exe")
+    subprocess.Popen([str(exe), str(HERE / "app.py")] + (["--min"] if small else []), cwd=str(HERE),
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
 def main():
@@ -2052,13 +2051,13 @@ def main():
     except Exception:
         back = False
     if back:  # 새 버전이 거듭 켜지다 말아서 앞 버전으로 되돌림 → 앞 버전으로 다시 켬
-        relaunch()
+        relaunch("--min" in sys.argv)
         return
     root = tk.Tk()
+    if "--min" in sys.argv:  # 창이 잠깐이라도 앞에 뜨지 않게 그리기 전에 내림
+        root.iconify()
     try:
         app = App(root)
-        if "--min" in sys.argv:
-            root.iconify()
 
         def fine():  # 20초 동안 잘 돌면 새 버전으로 확정
             text = updater.started()
@@ -2074,7 +2073,7 @@ def main():
             back = False
         if back:
             root.destroy()
-            relaunch()
+            relaunch("--min" in sys.argv)
             return
         messagebox.showerror("시작 오류", f"프로그램을 시작하지 못했어요.\n\n{e}\n\n'점검하기' 를 실행하거나 오류기록.txt 를 Claude 에게 보여 주세요.")
         root.destroy()
