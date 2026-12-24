@@ -6,7 +6,7 @@ import html
 import json
 import os
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -18,6 +18,32 @@ SPLIT = re.compile(r"\s*\[(?:([\d.]+)kg 중 )?상자 \d+/\d+\]")
 
 def today():
     return f"{datetime.now():%Y-%m-%d}"
+
+
+ASK = re.compile(r"^/?(?P<a>{d})?(?:의|에)?(?:받은|들어온|요청한)?(?:주문|접수|송장|포장)?(?:목록|리스트|list|표|포장|것)(?P<b>{d})?(?:을|를|좀)*"
+                 r"(?:보기|보여\S{{0,3}}|보내\S{{0,3}}|올려\S{{0,3}}|주세요|줘)?[.!?~]*$".format(
+                     d=r"(?:오늘|어제|그제|그저께|(?:\d{4}[-./년])?\d{1,2}[-./월]\d{1,2}일?)"), re.I)
+
+
+def asked_day(text, now=None):
+    """'목록'·'리스트'·'어제 리스트'·'12/23 목록' 같은 말이면 그 날짜(YYYY-MM-DD), 아니면 None"""
+    t = re.sub(r"\s", "", text or "")
+    m = ASK.match(t)
+    if not m or (re.search(r"것", t) and not (m.group("a") and re.search(r"요청|받은|들어온|주문", t))) or t in ("표", "것"):
+        return None
+    now = now or datetime.now()
+    d = m.group("a") or m.group("b") or "오늘"
+    back = {"오늘": 0, "어제": 1, "그제": 2, "그저께": 2}
+    if d in back:
+        return f"{now - timedelta(days=back[d]):%Y-%m-%d}"
+    n = [int(x) for x in re.findall(r"\d+", d)]
+    try:
+        when = datetime(n[0] if len(n) == 3 else now.year, n[-2], n[-1])
+    except ValueError:
+        return None
+    if len(n) == 2 and when > now:  # 1월에 '12/23' → 작년
+        when = when.replace(year=now.year - 1)
+    return f"{when:%Y-%m-%d}"
 
 
 def load():

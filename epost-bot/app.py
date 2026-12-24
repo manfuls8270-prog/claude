@@ -189,7 +189,18 @@ class Telegram(threading.Thread):
             self.send(cid, f"주문 목록을 읽지 못했어요: {e}")
             return
         if not rows:
-            self.send(cid, "오늘 받은 주문이 아직 없어요.")
+            if day == daylist.today():
+                self.send(cid, "오늘 받은 주문이 아직 없어요.")
+                return
+            try:  # 받은 글 기록이 없는 날은 우체국 접수 기록으로
+                import history
+                rows = daylist.from_labels([r for r in history.load() if r.get("date") == day])
+            except Exception:
+                rows = []
+            if not rows:
+                self.send(cid, f"{int(day[5:7])}월 {int(day[8:])}일 주문 기록이 없어요.")
+                return
+            self.send_rows(cid, rows, day, name="송장 목록")
             return
         self.send_rows(cid, rows, day, len(rows) - new if new else None)
 
@@ -278,12 +289,16 @@ class Telegram(threading.Thread):
         if cmd in ("/start", "/help", "도움말"):
             self.send(cid, "주문 글을 그대로 보내 주세요. 여러 건은 빈 줄로 구분해요.\n"
                            "· 출력 또는 /print : 대기 중인 주문 송장 출력\n· 현황 또는 /status : 대기 건수 보기\n"
-                           "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기")
+                           "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기\n"
+                           "· 어제 목록, 12/23 목록 : 그날 주문 표 보기")
         elif cmd in ("/print", "출력", "/출력", "송장출력"):
             self.flush(force=True)  # 모아 둔 목록 먼저 보내고 출력
             self.ui_q.put(("print", cid))
-        elif cmd in ("/list", "목록", "/목록", "오늘목록", "주문목록", "포장"):
-            if self.pending.get(cid):
+        elif daylist.asked_day(cmd):  # 목록·리스트·어제 리스트·12/23 목록
+            day = daylist.asked_day(cmd)
+            if day != daylist.today():
+                self.send_list(cid, day)
+            elif self.pending.get(cid):
                 self.last_in[cid] = 0
                 self.flush()
             else:
