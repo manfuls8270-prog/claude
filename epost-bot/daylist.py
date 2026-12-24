@@ -6,12 +6,12 @@ import html
 import json
 import os
 import re
+import shutil
 from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "주문목록.json"
-KEEP_DAYS = 31
 PER_IMAGE = 25  # 그림 한 장에 넣을 줄 수 (너무 길면 폰에서 글자가 작아짐)
 SPLIT = re.compile(r"\s*\[(?:([\d.]+)kg 중 )?상자 \d+/\d+\]")
 
@@ -47,17 +47,24 @@ def asked_day(text, now=None):
 
 
 def load():
+    """지금까지 받은 주문 전부 (지우지 않고 계속 쌓음). 파일이 깨졌으면 바로 앞 사본으로"""
     try:
         return json.loads(DATA.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
+    except ValueError:
+        return json.loads(DATA.with_suffix(".bak").read_text(encoding="utf-8"))
 
 
 def _save(data):
-    data = {d: data[d] for d in sorted(data)[-KEEP_DAYS:]}
+    data = {d: data[d] for d in sorted(data)}
     tmp = DATA.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, DATA)
+    try:
+        shutil.copyfile(DATA, DATA.with_suffix(".bak"))  # 똑같은 사본 하나 더
+    except OSError:
+        pass
 
 
 def row(o, who="", text=None):
@@ -81,9 +88,54 @@ def get(cid, day=None):
     return load().get(day or today(), {}).get(str(cid), [])
 
 
-def days():
-    """[(날짜, 그날 받은 주문들)] 최근 날짜부터"""
-    return [(d, [r for rows in rooms.values() for r in rows]) for d, rooms in sorted(load().items(), reverse=True) if any(rooms.values())]
+def days(who=None):
+    """[(날짜, 그날 받은 주문들)] 최근 날짜부터. who = 그 사람이 올린 것만 (시험으로 보낸 것 등을 빼고 보려고)"""
+    out = [(d, [r for rows in rooms.values() for r in rows if who is None or (r.get("who") or "") == who])
+           for d, rooms in sorted(load().items(), reverse=True)]
+    return [(d, rows) for d, rows in out if rows]
+
+
+def people():
+    """주문을 올린 사람들 (많이 올린 순)"""
+    n = {}
+    for _, rows in days():
+        for r in rows:
+            n[r.get("who") or ""] = n.get(r.get("who") or "", 0) + 1
+    return sorted(n, key=lambda w: -n[w])
+
+
+def save_excel(folder, who=None):
+    """지금까지 텔레그램으로 받은 주문을 모두(who 를 주면 그 사람 것만) 엑셀로. 첫 장은 날짜·올린 사람별 합계, 둘째 장은 주문 목록"""
+    from openpyxl import Workbook
+    from openpyxl.styles import Font
+    folder.mkdir(exist_ok=True)
+    wb = Workbook()
+    ws, wl = wb.active, wb.create_sheet("주문 기록")
+    ws.title = "날짜별 합계"
+    ws.append(["날짜", "올린 사람", "주문", "무게 합계(kg)"])
+    wl.append(["날짜", "번호", "올린 사람", "받는 분", "전화번호", "주소 (보낸 그대로)", "토마토 종류", "무게(kg)", "메모"])
+    total = []
+    for d, rows in sorted(days(who)):
+        total += rows
+        for w in dict.fromkeys(r.get("who") or "" for r in rows):
+            mine = [r for r in rows if (r.get("who") or "") == w]
+            ws.append([d, w, len(mine), float(_kg(mine))])
+        for i, r in enumerate(rows, 1):
+            wl.append([d, i, r.get("who") or "", r["name"], r["phone"], r["address"], kind(r), _float(r["weight"]) or "", _extra(r)])
+            for c in wl[wl.max_row]:
+                if isinstance(c.value, str):
+                    c.data_type = "s"  # '=' 로 시작하는 글도 수식이 아니라 글자로
+    ws.append(["합계", "", len(total), float(_kg(total))])
+    for sh, widths in ((ws, (14, 16, 8, 16)), (wl, (12, 6, 14, 16, 16, 52, 16, 10, 28))):
+        for c, w in zip(sh[1], widths):
+            c.font = Font(bold=True)
+            sh.column_dimensions[c.column_letter].width = w
+        sh.freeze_panes = "A2"
+    wl.auto_filter.ref = wl.dimensions
+    tag = re.sub(r'[\\/:*?"<>|\s]', "", who or "")
+    path = folder / f"텔레그램주문_{tag + '_' if tag else ''}{datetime.now():%Y%m%d_%H%M%S}.xlsx"
+    wb.save(path)
+    return path
 
 
 def import_today(orders, cid):

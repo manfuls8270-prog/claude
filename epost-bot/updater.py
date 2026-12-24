@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 BASE = "https://raw.githubusercontent.com/manfuls8270-prog/claude/claude/bold-mayer-982owf/epost-bot/"
 STATE = HERE / "업데이트상태.json"
 OLD, TRIAL = HERE / "이전버전", HERE / "새버전시험"
-NEVER = {"업데이트상태.json", ".shortcut_done", "config.ini", "orders.json", "orders.json.bak", "오류기록.txt", "녹화결과.py", "바로가기기록.txt", "보낼녹화내용.txt", "주소확인기록.txt", "logo.png", "logo_view.png", "옵시디언기록.json", "입력점검.txt", "접수기록.json", "문제기록.txt", "주문목록.json", "확인한주소.json"}
+NEVER = {"업데이트상태.json", ".shortcut_done", "config.ini", "orders.json", "orders.json.bak", "오류기록.txt", "녹화결과.py", "바로가기기록.txt", "보낼녹화내용.txt", "주소확인기록.txt", "logo.png", "logo_view.png", "옵시디언기록.json", "입력점검.txt", "접수기록.json", "문제기록.txt", "주문목록.json", "주문목록.bak", "확인한주소.json"}
 
 
 REPO_API = "https://api.github.com/repos/manfuls8270-prog/claude/commits/claude/bold-mayer-982owf"

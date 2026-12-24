@@ -133,6 +133,7 @@ def load_config():
         "user_id": g("epost", "user_id"),
         "password": g("epost", "password"),
         "confirm": g("epost", "confirm_before_register", "yes").lower() != "no",
+        "show_who": g("app", "show_who"),  # 텔레그램 주문표에서 볼 사람 (빈칸 = 지안 님이 있으면 지안 님, * = 모두)
         "auto_update": g("app", "auto_update", "yes").lower() != "no",
         "naver": (g("address", "naver_client_id"), g("address", "naver_client_secret")),
         "juso": g("address", "juso_key"),
@@ -881,9 +882,45 @@ class App:
         head = tk.Label(top, text="", bg=CARD, fg=TEXT, font=(FONT[0], 16, "bold"))
         head.pack(side="left")
         ttk.Button(top, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
+
+        def excel():
+            try:
+                p = daylist.save_excel(SAVE_DIR, chosen())
+            except Exception as e:
+                messagebox.showerror("텔레그램 주문표", f"엑셀로 저장하지 못했어요: {e}", parent=win)
+                return
+            self.say(f"텔레그램 주문 기록을 엑셀로 저장했어요: {p.name}")
+            open_path(p)
+        ttk.Button(top, text="기록 엑셀", style="Small.TButton", command=excel).pack(side="right", padx=(0, 8))
         pick = ttk.Combobox(top, state="readonly", width=12, font=(FONT[0], 10))
         pick.pack(side="right", padx=(8, 12))
         tk.Label(top, text="날짜", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="right")
+        ALL, NONAME = "모두", "(이름 없음)"
+        whos = ttk.Combobox(top, state="readonly", width=14, font=(FONT[0], 10))
+        whos.pack(side="right", padx=(8, 12))
+        tk.Label(top, text="올린 사람", bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(side="right")
+
+        def chosen():
+            """고른 사람 (모두면 None)"""
+            w = whos.get()
+            return None if w in ("", ALL) else "" if w == NONAME else w
+
+        def fill_people():
+            names = daylist.people()
+            whos.configure(values=[ALL] + [n or NONAME for n in names])
+            want = self.cfg.get("show_who") or ""
+            if not whos.get():
+                auto = next((n for n in names if "지안" in n), "") if not want else want
+                whos.set(auto if auto in names and auto else NONAME if want == NONAME else ALL)
+
+        def on_who(*_):
+            self.cfg["show_who"] = w = "*" if whos.get() == ALL else whos.get()
+            state["stamp"] = None  # 다시 읽어 그림
+            read()
+            try:
+                set_config("app", {"show_who": w})
+            except Exception:
+                traceback.print_exc()  # 다음에 켤 때 기억 못 할 뿐
         sums = tk.Label(win, text="", bg=CARD, fg=TEXT, justify="left", anchor="w", wraplength=930, font=(FONT[0], 11))
         sums.pack(fill="x", padx=24, pady=(0, 10))
         area = tk.Frame(win, bg=CARD)
@@ -949,25 +986,29 @@ class App:
                 cell(i + 1, 4, [(r["weight"] + "kg" if r["weight"] else "없음", TEXT if r["weight"] else RED, 13, True)], CARD)
             fit()
 
-        def load():
+        def read():
             """기록이 바뀌었을 때만 다시 그림"""
-            if not win.winfo_exists():
-                return
             try:
                 stamp = daylist.DATA.stat().st_mtime_ns if daylist.DATA.exists() else 0
                 if stamp != state["stamp"]:
                     newest = state["days"][0][0] if state["days"] else ""
-                    state["days"] = daylist.days()
+                    fill_people()
+                    state["days"] = daylist.days(chosen())
                     state["stamp"] = stamp
                     names = [d for d, _ in state["days"]]
                     follow = not pick.get() or pick.get() == newest  # 최근 날짜를 보고 있었으면 새 날짜로 따라감
                     pick.configure(values=names)
-                    if names and (follow or pick.get() not in names):
-                        pick.set(names[0])
+                    if follow or pick.get() not in names:
+                        pick.set(names[0] if names else "")
                     draw()
             except Exception as e:
                 sums.config(text=f"주문표를 읽지 못했어요: {e}")
-            win.after(3000, load)
+
+        def load():
+            if win.winfo_exists():
+                read()
+                win.after(3000, load)
+        whos.bind("<<ComboboxSelected>>", on_who)
         pick.bind("<<ComboboxSelected>>", lambda e: (draw(), cv.yview_moveto(0)))
         load()
         return win
