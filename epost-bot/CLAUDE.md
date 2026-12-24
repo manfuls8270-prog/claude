@@ -10,7 +10,7 @@
 - `epost_steps.py`: 사용자 녹화(2026-12-14) 기반. 사이트는 **biz.epost.go.kr** (Nexacro 화면, id 끝부분으로 요소를 찾음).
   흐름: 로그인 → 계약소포 → 개별등록 → 주문인 이름 → 우편번호검색(도로명 검색 → 상세주소) → 전화 → '주문인 정보와 동일' → 상품명 → 내용물추가 → [등록]. 주문을 모두 등록한 뒤 목록 전체 선택 → 라벨 인쇄(한 번에).
   `confirm_before_register = yes`(기본)면 입력만 하고 [등록]·[라벨 인쇄]는 사용자가 누름. **아직 실제 사이트에서 검증 전** — 인쇄 버튼 이름과 알림창 처리 확인 필요.
-- `updater.py` / `업데이트하기.bat` / [업데이트] 버튼: GitHub(공개 저장소) 브랜치 claude/bold-mayer-982owf 의 epost-bot/version.json 을 보고 새 파일을 받음. **코드를 고치면 version.json 의 version 을 1 올리고 files 목록을 맞춘 뒤 push 해야 사용자에게 전달됨.**
+- `updater.py` / `업데이트하기.bat` / [업데이트] 버튼: GitHub(공개 저장소) 브랜치 claude/bold-mayer-982owf 의 epost-bot/version.json 을 보고 새 파일을 받음. **코드를 고치면 version.json 의 version 을 1 올리고 date(한국 날짜 2026.12.25 꼴, 앱 위쪽에 보임)와 files 목록을 맞춘 뒤 push 해야 사용자에게 전달됨.**
   자동 업데이트(v94, config [app] auto_update): 10분마다 확인 → 받아서 따로 둔 폴더에서 열어 봄(`trial`) → 쉬는 시간(`App.resting`)에 크롬을 닫고 `apply` 후 다시 켬. 켜지지 않으면 '이전버전' 으로 `rollback` 하고 그 버전은 자동으로 안 받음. **push 하면 사용자가 누르지 않아도 전달되므로 시험을 마친 것만 올릴 것.**
 - `address_fix.py`: 카카오 로컬 API(config [address] kakao_rest_key)로 주소 확인. 비슷한 주소로는 절대 바꾸거나 보내지 않음(사용자 지시): `place.same_place` 로 시·구·이름·번호가 모두 같을 때만 통과, 아니면 addr_ok=False + addr_cands(후보) → 텔레그램 인라인 버튼/편집창에서 선택. addr_ok False 면 missing() 에 "주소 확인".
 - `spacing.py`: 붙여 쓴 주소 나누기(시·군·구 이름 목록 사용). 번호 경계를 알 수 없으면 나누지 않음. `place.py`: 같은 곳인지 엄격 비교 + 고른 주소 기억(확인한주소.json, 로컬 전용).

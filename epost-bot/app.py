@@ -145,8 +145,10 @@ def load_config():
 
 
 def _version():
+    """화면에 보일 버전: '97 · 2026.12.25 업데이트' (번호 + 올린 날짜)"""
     try:
-        return json.loads((HERE / "version.json").read_text(encoding="utf-8"))["version"]
+        v = json.loads((HERE / "version.json").read_text(encoding="utf-8"))
+        return f"{v['version']}" + (f" · {v['date']} 업데이트" if v.get("date") else "")
     except Exception:
         return "?"
 
@@ -309,7 +311,7 @@ class Telegram(threading.Thread):
                            "· 목록 또는 /list : 오늘 받은 주문 전체를 번호 붙인 표로 보기\n"
                            "· 어제 목록, 12/23 목록 : 그날 주문 표 보기")
         elif cmd in ("/version", "버전", "버젼"):
-            self.send(cid, f"지금 버전은 {_version()} 이에요.")
+            self.send(cid, f"버전 {_version()}")
         elif cmd in ("/print", "출력", "/출력", "송장출력"):
             self.flush(force=True)  # 모아 둔 목록 먼저 보내고 출력
             self.ui_q.put(("print", cid))
