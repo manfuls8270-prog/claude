@@ -1075,7 +1075,9 @@ class App:
         days = []
         win.title("지안 택배" if jian_all else "접수 목록")
         win.configure(bg=CARD, padx=24, pady=20)
-        win.geometry(f"{min(1180, win.winfo_screenwidth() - 60)}x{min(620, win.winfo_screenheight() - 120)}")
+        wide = min(1640, win.winfo_screenwidth() - 40)  # 주소가 잘리지 않게 화면에 맞춰 넓게
+        high = min(760, win.winfo_screenheight() - 120)
+        win.geometry(f"{wide}x{high}+{(win.winfo_screenwidth() - wide) // 2}+30")
         win.transient(self.root)
         tk.Label(win, text="지안 택배 모두 보기 (송장을 뽑아 보낸 것)" if jian_all else "우체국에 접수된 주문 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
         info = tk.Label(win, text="", bg=CARD, fg=MUTE, font=(FONT[0], 9))
@@ -1093,6 +1095,9 @@ class App:
         tk.Label(sbar, text="이름, 전화번호(뒤 4자리도 돼요), 주소, K번호로 모든 날짜에서 찾아요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
         bar = tk.Frame(win, bg=CARD)
         bar.pack(side="bottom", fill="x", pady=(14, 0))
+        whole_row = tk.Label(win, text="", bg=CARD2, fg=TEXT, anchor="w", justify="left", padx=12, pady=8, font=(FONT[0], 11))
+        whole_row.pack(side="bottom", fill="x", pady=(10, 0))
+        whole_row.bind("<Configure>", lambda e: whole_row.config(wraplength=max(200, e.width - 24)))
         body = tk.Frame(win, bg=CARD)
         body.pack(fill="both", expand=True)
 
@@ -1205,6 +1210,12 @@ class App:
                 ok = self.tg.send_rows(cid, rows, day, name="송장 목록")
                 self.ui_q.put(("tg_sent", ok, tg_btn))
             threading.Thread(target=work, daemon=True).start()
+        def on_row(*_):
+            v = right.item(right.selection()[0], "values") if right.selection() else ()
+            whole_row.config(text="   ".join(x for x in (v[2], v[3], v[4], v[8]) if x) if v else "줄을 누르면 주소 전체가 여기에 보여요.")
+        right.bind("<<TreeviewSelect>>", on_row)
+        on_row()
+        win.whole_row = whole_row
         left.bind("<<TreeviewSelect>>", on_day)
         find.bind("<KeyRelease>", on_find)
         win.find, win.jian = find, jian
