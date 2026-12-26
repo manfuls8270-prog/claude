@@ -13,8 +13,9 @@ import history
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "우체국목록.json"
-COLS = {"no": ("소포주문번호",), "box": ("포장박스명", "박스명"), "product": ("상품명",), "name": ("수취인명",)}
-DEFAULT = {"no": 0, "box": 1, "product": 3, "name": 4}  # 제목 줄 없이 복사했을 때
+COLS = {"no": ("소포주문번호",), "box": ("포장박스명", "박스명"), "product": ("상품명",), "name": ("수취인명",),
+        "who": ("주문접수처명", "주문접수처")}
+DEFAULT = {"no": 0, "box": 1, "product": 3, "name": 4, "who": None}  # 제목 줄 없이 복사했을 때
 
 
 def load():
@@ -35,8 +36,8 @@ def clear():
 
 
 def parse(text):
-    """복사한 표 → ({소포주문번호: 택배}, 2kg 이라 뺀 수, 못 읽은 줄들). 2kg 은 다른 판매처 주문이라 세지 않음"""
-    got, small, bad, at = {}, 0, [], DEFAULT
+    """복사한 표 → ({소포주문번호: 택배}, 뺀 수 {"2kg", "다른 곳"}, 못 읽은 줄들). 2kg 은 다른 판매처 주문이라 세지 않음"""
+    got, out, bad, at = {}, {"2kg": 0, "다른 곳": 0}, [], DEFAULT
     for line in (text or "").splitlines():
         cells = [c.strip().strip('"') for c in line.split("\t")]
         if not any(cells):
@@ -52,11 +53,13 @@ def parse(text):
             day = ""
         if not day or not box:
             bad.append(line.strip())
+        elif cell("who") and "지안" not in cell("who"):  # 주문접수처 칸이 있으면 오지안 것만
+            out["다른 곳"] += 1
         elif float(box.group(1)) == 2:
-            small += 1
+            out["2kg"] += 1
         else:
             got[no] = {"date": day, "weight": f"{float(box.group(1)):g}", "product": cell("product"), "name": cell("name")}
-    return got, small, bad
+    return got, out, bad
 
 
 def _match(rows, listed):
@@ -94,7 +97,9 @@ def combined(rows):
 def add(text, rows):
     """붙여넣은 목록을 저장하고 결과를 글로 (같은 목록을 다시 넣어도 두 번 더하지 않음)"""
     import daylist
-    got, small, bad = parse(text)
+    got, skip, bad = parse(text)
+    if not got and any(skip.values()):
+        return "지안 택배가 없어요. 다른 판매처 택배만 있는 목록이에요."
     if not got:
         return "넣을 택배를 찾지 못했어요. 엑셀에서 소포주문번호·포장박스명·초소형구분·상품명·수취인명 칸을 제목까지 복사해 주세요."
     data = load()
@@ -106,8 +111,10 @@ def add(text, rows):
     dup = sum(no not in only for no in got)
     if dup:
         out.append(f"{dup}건은 앱에도 있는 택배라 한 번만 세요.")
-    if small:
-        out.append(f"2kg {small}건은 다른 판매처 주문이라 뺐어요.")
+    if skip["2kg"]:
+        out.append(f"2kg {skip['2kg']}건은 다른 판매처 주문이라 뺐어요.")
+    if skip["다른 곳"]:
+        out.append(f"주문접수처가 오지안이 아닌 {skip['다른 곳']}건은 뺐어요.")
     if bad:
         out.append(f"⚠️ 읽지 못한 줄 {len(bad)}개: {bad[0][:40]}")
     days = {x["date"] for x in got.values()}

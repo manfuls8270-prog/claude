@@ -413,6 +413,9 @@ class Worker(threading.Thread):
                 self.ep = None
                 self.ui_q.put(("closed",))
                 continue
+            if isinstance(orders, tuple):  # 우체국에서 지안 택배 찾기 (시작일, 끝일)
+                self.find(Epost, *orders)
+                continue
             note = lambda t: self.ui_q.put(("notify", t))
             ids = [o["id"] for o in orders]
             try:
@@ -441,6 +444,27 @@ class Worker(threading.Thread):
                     pass
                 self.ep = None
                 self.ui_q.put(("error", ids, str(e) or e.__class__.__name__))
+
+
+    def find(self, Epost, start, end):
+        """크롬을 새로 열어 찾고 닫음 → 등록할 때의 화면과 섞이지 않게"""
+        c = self.cfg
+        try:
+            if self.ep:
+                self.ep.close()
+            self.ep = Epost(c["url"], c["show_browser"], c["user_id"], c["password"], c["auto_login"], c["confirm"])
+            text = self.ep.find(start, end, "오지안", lambda t: self.ui_q.put(("find_note", t)))
+            news = ("found", text)
+        except Exception as e:
+            traceback.print_exc()
+            news = ("find_fail", str(e) or e.__class__.__name__)
+        try:
+            if self.ep:
+                self.ep.close()
+        except Exception:
+            traceback.print_exc()
+        self.ep = None
+        self.ui_q.put(news)
 
 
 def save_excel(orders, tag="주문"):
@@ -1247,12 +1271,22 @@ class App:
         return win
 
     def epost_list_window(self, app_rows, done, parent):
-        """우체국 사이트에서 복사한 지안 택배 목록을 붙여넣는 창"""
+        """우체국에서 지안 택배 목록을 찾아오거나, 복사한 목록을 붙여넣는 창"""
         win = tk.Toplevel(self.root)
         win.title("우체국 목록 넣기")
         win.configure(bg=CARD, padx=24, pady=20)
         win.transient(parent)
-        tk.Label(win, text="우체국에서 받은 지안 택배 목록 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(anchor="w")
+        tk.Label(win, text="우체국에서 지안 택배 찾아오기", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(anchor="w")
+        tk.Label(win, text="크롬이 열려 [운송장출력] 에서 주문접수처 '오지안' 을 조회하고, 끝나면 저절로 닫혀요. 인쇄는 하지 않아요.",
+                 bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 10)).pack(anchor="w", pady=(4, 8))
+        top = tk.Frame(win, bg=CARD)
+        top.pack(anchor="w", pady=(0, 18))
+        since = tk.StringVar(win, value=f"{datetime.now():%Y-%m}-01")
+        ttk.Entry(top, textvariable=since, width=12).pack(side="left")
+        tk.Label(top, text="부터 오늘까지", bg=CARD, fg=TEXT, font=(FONT[0], 10)).pack(side="left", padx=(6, 12))
+        go = ttk.Button(top, text="찾아오기", style="Ink.TButton")
+        go.pack(side="left")
+        tk.Label(win, text="또는 직접 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(anchor="w")
         tk.Label(win, text="주문접수처를 '오지안' 으로 조회한 엑셀에서 소포주문번호·포장박스명·초소형구분·상품명·수취인명 칸을\n제목까지 복사해 아래에 붙여넣으세요. "
                            "같은 목록을 다시 넣어도 두 번 세지 않아요.", bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 10)).pack(anchor="w", pady=(4, 10))
         box = tk.Text(win, height=12, width=86, wrap="none", bg=CARD2, fg=TEXT, relief="flat", padx=8, pady=8, font=(FONT[0], 10))
@@ -1269,14 +1303,52 @@ class App:
             note.config(text=text)
             done()
 
+        def news(kind, text):
+            """찾아오기 소식. 창을 이미 닫았어도 찾은 것은 저장함"""
+            if kind == "found":
+                try:
+                    text = epost_list.add(text, app_rows) if text else "우체국 화면에 오지안 택배가 0건으로 나왔어요. 있어야 하는 기간이면 날짜를 확인하고 다시 눌러 주세요."
+                except Exception as e:
+                    text = f"찾았지만 넣지 못했어요: {e}"
+            elif kind == "find_fail":
+                text = f"찾아오지 못했어요: {text}\n아래에 직접 붙여넣어도 돼요. 프로그램 폴더의 '우체국화면.txt' 를 보내 주시면 고칠 수 있어요."
+            if not win.winfo_exists():
+                return self.say(text.replace("\n", " "))
+            note.config(text=text)
+            if kind != "find_note":
+                go.config(state="normal")
+            if kind == "found" and parent.winfo_exists():
+                done()
+
+        def fetch():
+            try:
+                start = datetime.strptime(re.sub(r"\D", "", since.get()), "%Y%m%d").date()
+            except ValueError:
+                return note.config(text="날짜를 2026-12-01 처럼 적어 주세요.")
+            today = datetime.now().date()
+            if not 0 <= (today - start).days <= 366:
+                return note.config(text="시작 날짜는 오늘부터 1년 안쪽으로 적어 주세요.")
+            if getattr(self, "finding", False) or self.worker.jobs.qsize() or any(o.get("status") == "처리중" for o in self.orders):
+                return note.config(text="지금 우체국 작업 중이에요. 끝난 뒤에 눌러 주세요.")
+            if self.worker.ep and not messagebox.askyesno("찾아오기", "열려 있는 우체국 크롬 창을 닫고 새로 열어요.\n인쇄가 아직이면 [아니요] 를 누르고 인쇄부터 해 주세요.\n\n지금 찾아올까요?", parent=win):
+                return
+            self.finding, self.on_found = True, news
+            go.config(state="disabled")
+            note.config(text="우체국을 여는 중이에요. 크롬 창은 만지지 말고 기다려 주세요.")
+            self.worker.jobs.put((start, today))
+        go.config(command=fetch)
+        if getattr(self, "finding", False):
+            go.config(state="disabled")
+            note.config(text="이미 찾는 중이에요.")
+
         def clear():
-            if messagebox.askyesno("우체국 목록", "지금까지 붙여넣은 우체국 목록을 모두 지울까요?\n앱의 접수 기록은 지워지지 않아요.", parent=win):
+            if messagebox.askyesno("우체국 목록", "지금까지 넣은 우체국 목록을 모두 지울까요?\n앱의 접수 기록은 지워지지 않아요.", parent=win):
                 try:
                     epost_list.clear()
                 except OSError as e:
                     note.config(text=f"지우지 못했어요: {e}")
                     return
-                note.config(text="붙여넣은 목록을 지웠어요.")
+                note.config(text="넣은 목록을 지웠어요.")
                 done()
         bar = tk.Frame(win, bg=CARD)
         bar.pack(fill="x")
@@ -1284,7 +1356,7 @@ class App:
         ttk.Button(bar, text="넣은 목록 모두 지우기", style="Small.TButton", command=clear).pack(side="left", padx=8)
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         box.focus_set()
-        win.box, win.note, win.put, win.clear = box, note, put, clear
+        win.box, win.note, win.put, win.clear, win.since, win.fetch = box, note, put, clear, since, fetch
         return win
 
     # ── 저녁 저장 (지안 주문 엑셀 → 고른 폴더) ──
@@ -2028,7 +2100,7 @@ class App:
         return not (
             wait and time.time() - self.last_act < quiet
             or any(o.get("status") == "처리중" for o in self.orders)
-            or self.worker.jobs.qsize()
+            or self.worker.jobs.qsize() or getattr(self, "finding", False)
             or any(isinstance(w, tk.Toplevel) for w in self.root.winfo_children())
             or self.paste.get("1.0", "end").strip()
             or any("(work)" in t.name for t in threading.enumerate())  # 주소 확인·올리기 같은 뒤에서 하는 일
@@ -2177,7 +2249,10 @@ class App:
         kind = m[0]
         if not kind.startswith("upd") and kind != "closed":
             self.touch()
-        if kind == "upd_ready":
+        if kind in ("find_note", "found", "find_fail"):
+            self.finding = kind == "find_note"
+            self.on_found(kind, m[1])
+        elif kind == "upd_ready":
             self.new_data = m[1:]
             self.say(f"새 버전 {m[1]} 을(를) 받아 뒀어요. 쓰지 않는 시간에 자동으로 바꿀게요. (지금 하려면 [업데이트])")
         elif kind == "closed":

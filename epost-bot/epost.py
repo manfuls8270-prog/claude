@@ -90,6 +90,16 @@ class Epost:
         """
         if not epost_steps.READY:
             raise NotReady()
+        pg = self.ready_page(notify)
+        return epost_steps.register_all(pg, orders, sender, notify, confirm=self.confirm)
+
+    def find(self, start, end, receipt, notify):
+        """[운송장출력] 화면에서 receipt 택배 목록을 찾아 글로 돌려줍니다 (조회만)"""
+        import epost_find
+        return epost_find.find(self.ready_page(notify), start, end, receipt, notify)
+
+    def ready_page(self, notify):
+        """로그인까지 끝난 우체국 화면"""
         pg = self.page()
         epost_steps.wait_loaded(pg)
         if not epost_steps.is_logged_in(pg):
@@ -103,7 +113,7 @@ class Epost:
                        + ("" if self.auto_login else "\n다음부터 자동으로 하려면 프로그램의 [우체국 로그인] 버튼에서 아이디/비번을 넣어 주세요."))
                 epost_steps.wait_for_login(pg, timeout_sec=300)
             notify("✅ 로그인 확인했어요.")
-        return epost_steps.register_all(pg, orders, sender, notify, confirm=self.confirm)
+        return pg
 
     def close(self):
         try:
