@@ -26,6 +26,7 @@ from tkinter import messagebox, ttk
 
 import address_fix as af
 import daylist
+import evening
 import order_parser as op
 
 HERE = Path(__file__).resolve().parent
@@ -112,6 +113,8 @@ def load_config():
         "token": g("telegram", "bot_token"),
         # 마지막 주문 뒤 몇 분 조용하면 주문 표를 보낼지 (config.ini [telegram] list_wait_min = 3)
         "list_wait": _minutes(g("telegram", "list_wait_min", "3")) * 60,
+        # 단체방에는 앱이 스스로 글을 올리지 않음 (주문만 올리는 방). "리스트" 처럼 물으면 그때만 답함
+        "group_quiet": g("telegram", "group_quiet", "yes").lower() != "no",
         "ask_address": g("telegram", "ask_address", "no").lower() == "yes",
         "allowed": set(re.findall(r"-?\d+", g("telegram", "allowed_chat_ids"))),
         "sender": {
@@ -166,11 +169,18 @@ class Telegram(threading.Thread):
         self.pending = {}   # 채팅방별로 모아 둔 주문 (여러 건을 한 번에 목록으로 보냄)
         self.last_in = {}
 
+    def quiet(self, cid):
+        """앱이 먼저 말을 걸지 않는 방인지 (단체방 번호는 - 로 시작)"""
+        return str(cid).startswith("-") and self.cfg.get("group_quiet", True)
+
     def flush(self, force=False):
         """마지막 주문 뒤 정해 둔 시간(기본 3분) 동안 새 주문이 없으면 표를 한 번 보냅니다 (복사·붙여넣기 하는 동안은 기다림)."""
         wait = self.cfg.get("list_wait", 180)
         for cid in list(self.pending):
             lst = self.pending[cid]
+            if self.quiet(cid):
+                self.pending[cid] = []
+                continue
             if lst and (force or time.time() - self.last_in.get(cid, 0) >= wait):
                 self.pending[cid] = []
                 for day in sorted({o["day"] for o in lst}):  # 보통 오늘 하루 (자정을 넘기면 날짜별로)
@@ -252,7 +262,8 @@ class Telegram(threading.Thread):
 
     def notify_all(self, text):
         for cid in self.allowed:
-            self.send(cid, text)
+            if not self.quiet(cid):
+                self.send(cid, text)
 
     def run(self):
         self.ui_q.put(("tg", "텔레그램 연결 중…"))
@@ -320,7 +331,7 @@ class Telegram(threading.Thread):
             day = daylist.asked_day(cmd)
             if day != daylist.today():
                 self.send_list(cid, day)
-            elif self.pending.get(cid):
+            elif self.pending.get(cid) and not self.quiet(cid):
                 self.last_in[cid] = 0
                 self.flush()
             else:
@@ -736,6 +747,9 @@ class App:
         tk.Checkbutton(opts, text="새 버전 자동으로 받기", variable=self.upd_var, command=self.set_auto_update,
                        bg=BG, fg=TEXT, activebackground=BG, selectcolor=CARD, font=(FONT[0], 10),
                        bd=0, highlightthickness=0).pack(side="left", padx=(24, 0))
+        self.eve_btn = ttk.Button(opts, text="", style="Small.TButton", command=self.evening_window)
+        self.eve_btn.pack(side="right")
+        self.show_evening()
         ttk.Button(bot, text="설정", style="Ghost.TButton", command=lambda: open_path(CONFIG)).pack(side="right")
         ttk.Button(bot, text="점검하기", style="Ghost.TButton",
                    command=lambda: open_path(HERE / "점검하기.bat")).pack(side="right", padx=(0, 8))
@@ -771,6 +785,7 @@ class App:
         except Exception:
             traceback.print_exc()
         self.root.after(200, self.poll)
+        self.root.after(20000, self.evening_tick)
         self.new_data = None        # 받아서 시험까지 마친 새 버전 (쉬는 시간에 바꿈)
         self.last_act = time.time()  # 마지막으로 앱을 만지거나 주문·결과가 들어온 때
         for ev in ("<Key>", "<Button>"):
@@ -1150,12 +1165,181 @@ class App:
                    ).pack(side="right", padx=(0, 8))
         tg_btn = ttk.Button(bar, text="텔레그램에 올리기", style="Small.TButton", command=to_telegram)
         tg_btn.pack(side="right", padx=(0, 8))
+        ttk.Button(bar, text="생산량 보기", style="Ink.TButton",
+                   command=lambda: self.production_window([r for _, rs in days for r in rs], win)).pack(side="right", padx=(0, 8))
         tk.Label(bar, text="여러 날은 Ctrl 을 누른 채 날짜를 고르세요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
         if days:
             left.selection_set(days[0][0])
         show()
         find.focus_set()
         return win, left, right
+
+    def production_window(self, rows, parent=None):
+        """우체국에 접수한 택배의 날짜별·종류별 생산량 (최근 달·최근 날짜가 위)"""
+        import history
+        win = tk.Toplevel(self.root)
+        win.title("택배 생산량")
+        win.configure(bg=CARD, padx=24, pady=20)
+        win.geometry(f"{min(980, win.winfo_screenwidth() - 60)}x{min(600, win.winfo_screenheight() - 120)}")
+        win.transient(parent or self.root)
+        top = tk.Frame(win, bg=CARD)
+        top.pack(fill="x")
+        tk.Label(top, text="택배 생산량 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(side="left")
+        jian = tk.BooleanVar(win, value=any(daylist.is_jian(r) for r in rows))
+        tk.Checkbutton(top, text="지안 주문만 (K번호)", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
+                       selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right")
+        tk.Label(win, text="우체국에 접수한 택배만 세요. 무게는 kg, 송장 1장을 1박스로 세요.", bg=CARD, fg=MUTE,
+                 font=(FONT[0], 10)).pack(anchor="w", pady=(2, 10))
+        bar = tk.Frame(win, bg=CARD)
+        bar.pack(side="bottom", fill="x", pady=(12, 0))
+        area = tk.Frame(win, bg=CARD)
+        area.pack(fill="both", expand=True)
+        t = ttk.Treeview(area, show="headings", selectmode="browse")
+        sy = ttk.Scrollbar(area, orient="vertical", command=t.yview)
+        sx = ttk.Scrollbar(area, orient="horizontal", command=t.xview)
+        t.configure(yscrollcommand=sy.set, xscrollcommand=sx.set)
+        sy.pack(side="right", fill="y")
+        sx.pack(side="bottom", fill="x")
+        t.pack(side="left", fill="both", expand=True)
+        t.tag_configure("sum", background="#e3efe6", font=(FONT[0], 10, "bold"))
+
+        def picked():
+            return [r for r in rows if daylist.is_jian(r)] if jian.get() else rows
+
+        def show():
+            kinds, lines = history.production(history.orders_of(picked()))
+            t.delete(*t.get_children())
+            heads = ["접수일"] + kinds + ["합계 kg", "박스", "주문"]
+            t.configure(columns=[str(i) for i in range(len(heads))])
+            for i, h in enumerate(heads):
+                t.heading(str(i), text=h, anchor="w" if i == 0 else "e")
+                t.column(str(i), width=150 if i == 0 else 100, minwidth=80, stretch=False, anchor="w" if i == 0 else "e")
+            for name, each, total, boxes, n, is_sum in reversed(lines):
+                t.insert("", "end", tags=("sum",) if is_sum else (),
+                         values=[name] + [f"{each[k]:g}" if each.get(k) else "-" for k in kinds] + [f"{total:g}", boxes, n])
+            note.config(text="" if lines else "아직 접수한 지안 주문이 없어요." if jian.get() else "아직 접수한 주문이 없어요.")
+
+        def excel():
+            if not picked():
+                return
+            try:
+                p = history.save_excel(picked(), SAVE_DIR, "생산량_지안" if jian.get() else "생산량")
+            except Exception as e:
+                messagebox.showerror("택배 생산량", f"엑셀로 저장하지 못했어요: {e}", parent=win)
+                return
+            self.say(f"생산량을 엑셀로 저장했어요: {p.name}")
+            open_path(p)
+        note = tk.Label(bar, text="", bg=CARD, fg=MUTE, font=(FONT[0], 10))
+        note.pack(side="left")
+        ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
+        ttk.Button(bar, text="엑셀로 저장", style="Small.TButton", command=excel).pack(side="right", padx=(0, 8))
+        show()
+        win.table, win.jian, win.show, win.excel = t, jian, show, excel
+        return win
+
+    # ── 저녁 저장 (지안 주문 엑셀 → 고른 폴더) ──
+    def show_evening(self):
+        s = evening.load()
+        self.eve_btn.config(text=f"저녁 저장: 매일 {s['at']}" if s["on"] else "저녁 저장: 꺼짐", width=-4)
+
+    def evening_write(self):
+        if getattr(self, "eve_busy", False):
+            return
+        self.eve_busy = True
+
+        def work():
+            try:
+                self.ui_q.put(("evening", True, evening.write()))
+            except Exception as e:
+                self.ui_q.put(("evening", False, str(e) or e.__class__.__name__))
+        threading.Thread(target=work, daemon=True).start()
+
+    def evening_tick(self):
+        """1분마다: 정한 시각이 지났으면 저장. 안 되면 5분 뒤 다시"""
+        try:
+            if time.time() >= getattr(self, "eve_retry", 0) and evening.due(evening.load()):
+                self.evening_write()
+        except Exception:
+            traceback.print_exc()
+        self.root.after(60000, self.evening_tick)
+
+    def evening_window(self):
+        """매일 저녁 지안 주문 엑셀을 저장할 폴더와 시각을 고르는 창"""
+        from tkinter import filedialog
+        old = getattr(self, "eve_win", None)
+        if old is not None and old.winfo_exists():
+            old.lift()
+            return old
+        s, drives = evening.load(), evening.clouds()
+        win = self.eve_win = tk.Toplevel(self.root)
+        win.title("저녁 저장")
+        win.configure(bg=CARD, padx=28, pady=22)
+        win.transient(self.root)
+        def line(text, color=MUTE, **pad):
+            lb = tk.Label(win, text=text, bg=CARD, fg=color, justify="left", wraplength=600, font=(FONT[0], 10))
+            lb.pack(anchor="w", **pad)
+            return lb
+        tk.Label(win, text="매일 저녁 지안 주문 엑셀 저장", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(anchor="w")
+        line("지금까지 모은 지안 주문(K번호) 전체를 엑셀 하나로 저장해요. 날마다 같은 파일이 새것으로 바뀌어요. "
+             "컴퓨터가 꺼져 있었으면 다음에 켤 때 저장해요.", pady=(4, 14))
+        folder = tk.StringVar(win, value=s["folder"] or str(Path.home() / evening.FOLDER))
+        f = tk.Frame(win, bg=CARD)
+        f.pack(fill="x")
+        tk.Label(f, text="폴더", bg=CARD, fg=TEXT, font=(FONT[0], 11, "bold")).grid(row=0, column=0, sticky="w", pady=6)
+        tk.Label(f, textvariable=folder, bg=CARD2, fg=TEXT, anchor="w", width=52, padx=8, pady=5, font=(FONT[0], 10)).grid(row=0, column=1, sticky="w", padx=(16, 8))
+
+        def choose():
+            p = filedialog.askdirectory(parent=win, title="엑셀을 저장할 폴더를 골라 주세요", initialdir=str(Path.home()))
+            if p:
+                folder.set(str(Path(p)))  # 고른 폴더에 그대로 저장
+                about()
+        ttk.Button(f, text="폴더 고르기", style="Small.TButton", command=choose).grid(row=0, column=2)
+        tk.Label(f, text="시각", bg=CARD, fg=TEXT, font=(FONT[0], 11, "bold")).grid(row=1, column=0, sticky="w", pady=6)
+        at = ttk.Combobox(f, state="readonly", width=8, font=(FONT[0], 11), values=[f"{h}:{m}" for h in range(17, 24) for m in ("00", "30")])
+        at.set(s["at"])
+        at.grid(row=1, column=1, sticky="w", padx=(16, 0))
+        acc = line("", TEXT, pady=(8, 0))
+
+        def about():
+            """고른 폴더가 어느 드라이브인지"""
+            mine = next(((d, m) for d, m in drives if Path(d) in (Path(folder.get() or "."), *Path(folder.get() or ".").parents)), None)
+            if mine:
+                acc.config(fg="#c0281c", text=f"{mine[1]} 폴더예요. 저장하면 인터넷에도 올라가요.\n손님 정보가 들어가니 누구의 계정인지 확인해 주세요.")
+            else:
+                acc.config(fg=TEXT, text="이 컴퓨터 안의 폴더예요. 인터넷에는 올라가지 않아요.\n다른 프로그램(그록봇 등)이 가져가게 하려면 이 폴더를 알려 주세요.")
+        about()
+        note = line(f"마지막으로 저장한 때: {s['saved'][:16]}" if s["saved"] else "아직 저장한 적이 없어요.", TEXT, pady=(8, 14))
+
+        def on():
+            if not folder.get():
+                note.config(text="폴더를 먼저 골라 주세요.")
+                return
+            try:
+                evening.save(on=True, folder=folder.get(), at=at.get())
+            except Exception as e:
+                note.config(text=f"설정을 저장하지 못했어요: {e}")
+                return
+            self.show_evening()
+            note.config(text="저장하는 중…")
+            self.evening_write()  # 켜자마자 한 번 저장해서 바로 확인할 수 있게
+
+        def off():
+            try:
+                evening.save(on=False)
+            except Exception as e:
+                note.config(text=f"설정을 저장하지 못했어요: {e}")
+                return
+            self.show_evening()
+            note.config(text="껐어요. 저녁에 저장하지 않아요. (이미 저장한 파일은 그대로 있어요)")
+        bar = tk.Frame(win, bg=CARD)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="켜고 지금 한 번 저장", style="Ink.TButton", command=on).pack(side="left")
+        ttk.Button(bar, text="폴더 열기", style="Small.TButton",
+                   command=lambda: open_path(folder.get()) if folder.get() and os.path.isdir(folder.get()) else note.config(text="아직 폴더가 없어요. 먼저 켜 주세요.")).pack(side="left", padx=8)
+        ttk.Button(bar, text="끄기", style="Small.TButton", command=off).pack(side="left")
+        ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right", padx=(8, 0))
+        win.note, win.folder, win.at, win.acc, win.bar = note, folder, at, acc, bar
+        return win
 
     def obsidian_window(self):
         """옵시디언 보관함 폴더를 고르고, 오늘 기록 노트를 열 수 있는 창."""
@@ -2026,6 +2210,18 @@ class App:
             w = sum(o["status"] == "대기" for o in self.orders)
             d = sum(o["status"] == "완료" for o in self.orders)
             self.tg.send(m[1], f"출력 대기 {w}건 · 완료 {d}건")
+        elif kind == "evening":
+            self.eve_busy = False
+            if not m[1]:
+                text = f"⚠️ 지안 주문 엑셀을 저장하지 못했어요: {m[2]} (5분 뒤 다시 해요)"
+                evening.save(last="")  # 다시 저장할 것으로 남겨 둠
+                self.eve_retry = time.time() + 300
+            else:
+                text = f"지안 주문 엑셀을 저장했어요. {m[2]}" if m[2] else "저장할 지안 주문이 아직 없어요. 주문이 들어온 날 저녁부터 저장해요."
+            self.say(text)
+            win = getattr(self, "eve_win", None)
+            if win is not None and win.winfo_exists():
+                win.note.config(text=text)
         elif kind == "notify":
             self.say(m[1])
             if m[1][:1] in ("❌", "⚠", "⏸"):

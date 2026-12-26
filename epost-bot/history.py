@@ -127,8 +127,48 @@ def kg(rows):
     return f"{total:g}"
 
 
+def production(orders):
+    """우체국에 접수한 주문들(orders_of) → 날짜별·종류별 생산량. (종류들, 줄들), 달마다 합계 줄이 붙음. 손님 정보는 넣지 않음
+    줄 = (이름, {종류: kg}, 합계 kg, 박스 수, 주문 수, 합계 줄인지). 송장 1장 = 1박스"""
+    import daylist
+    kinds = [k for k, _ in daylist.by_kind(orders)]
+
+    def line(name, rs, total=False):
+        each = {}
+        for r in rs:
+            each[r["kind"]] = each.get(r["kind"], 0) + daylist._float(r["weight"])
+        return name, each, sum(each.values()), sum(r["labels"] for r in rs), len(rs), total
+    out = []
+    for m in sorted({r["date"][:7] for r in orders}):
+        month = [r for r in orders if r["date"][:7] == m]
+        out += [line(d, [r for r in month if r["date"] == d]) for d in sorted({r["date"] for r in month})]
+        out.append(line(f"{m[:4]}년 {int(m[5:])}월 합계", month, True))
+    return kinds, out
+
+
+def add_production(wb, orders):
+    """엑셀 맨 앞에 [생산량] 장을 넣음"""
+    from openpyxl.styles import Alignment, Font, PatternFill
+    ws = wb.create_sheet("생산량", 0)
+    kinds, lines = production(orders)
+    ws.append(["접수일"] + [f"{k} (kg)" for k in kinds] + ["합계 (kg)", "박스", "주문"])
+    for name, each, total, boxes, n, is_sum in lines:
+        ws.append([name] + [each.get(k, 0) for k in kinds] + [total, boxes, n])
+        if is_sum:
+            for c in ws[ws.max_row]:
+                c.font = Font(bold=True)
+                c.fill = PatternFill("solid", fgColor="E3EFE6")
+    for i, c in enumerate(ws[1]):
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="ECEBE7")
+        c.alignment = Alignment(horizontal="center")
+        ws.column_dimensions[c.column_letter].width = 20 if i == 0 else 18
+    ws.freeze_panes = "B2"
+    wb.active = 0
+
+
 def save_excel(rows, folder, tag):
-    """첫 장은 날짜별 합계, 둘째 장은 주문 목록 (주문한 그대로 한 줄, 송장 수는 따로)."""
+    """첫 장은 날짜별·종류별 생산량, 둘째 장은 날짜별 합계, 셋째 장은 주문 목록 (주문한 그대로 한 줄, 송장 수는 따로)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     folder.mkdir(exist_ok=True)
@@ -163,6 +203,7 @@ def save_excel(rows, folder, tag):
             sh.column_dimensions[c.column_letter].width = w
         sh.freeze_panes = "A2"
     wl.auto_filter.ref = wl.dimensions
+    add_production(wb, orders)
     path = folder / f"접수목록_{tag}_{datetime.now():%Y%m%d_%H%M%S}.xlsx"
     wb.save(path)
     return path
