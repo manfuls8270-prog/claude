@@ -36,13 +36,20 @@ def _time(text):
         return datetime.min
 
 
+def _version():
+    try:
+        return json.loads(Path(__file__).with_name("version.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError):
+        return 0
+
+
 def due(now=None):
     """지금 찾을 때인지"""
     now, s = now or datetime.now(), load()
     turn = now.replace(hour=HOUR, minute=0, second=0, microsecond=0)
     if now < turn:
         turn -= timedelta(days=1)
-    tried = _time(s["tried"])
+    tried = _time(s["tried"]) if s.get("ver") == _version() else datetime.min  # 새 버전으로 바뀌었으면 기다리지 않고 다시
     return bool(s["on"]) and _time(s["ok"]) < turn and not (tried <= now < tried + AGAIN if tried > datetime.min else False)
 
 
@@ -55,7 +62,7 @@ def start(today=None):
 
 def done(ok, text, now=None):
     now = f"{now or datetime.now():%Y-%m-%dT%H:%M:%S}"
-    save(tried=now, text=text, **({"ok": now} if ok else {}))
+    save(tried=now, ver=_version(), text=text, **({"ok": now} if ok else {}))
 
 
 def told():
