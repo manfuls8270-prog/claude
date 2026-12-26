@@ -646,7 +646,7 @@ class App:
         self.version = ver
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         root.geometry(f"{min(1400, sw - 40)}x{min(900, sh - 80)}")
-        root.minsize(980, 640)
+        root.minsize(min(1180, sw - 40), 640)  # 아래 단추가 모두 보이는 너비
         root.configure(bg=BG)
         root.option_add("*Font", FONT)
         self.style_setup()
@@ -662,7 +662,7 @@ class App:
         left = tk.Frame(head, bg=BG)
         left.pack(side="left")
         tk.Label(left, text="송장 자동 출력", bg=BG, fg=TEXT, font=(FONT[0], 17, "bold")).pack(anchor="w")
-        tk.Label(left, text=f"텔레그램 주문을 우체국 계약소포로  ·  버전 {self.version}", bg=BG, fg=MUTE, font=(FONT[0], 11)).pack(anchor="w", pady=(2, 0))
+        tk.Label(left, text=f"버전 {self.version}", bg=BG, fg=MUTE, font=(FONT[0], 11)).pack(anchor="w", pady=(2, 0))
         right = tk.Frame(head, bg=BG)
         right.pack(side="right")
         self.stats = {}
@@ -673,11 +673,13 @@ class App:
             num.pack(anchor="e")
             tk.Label(box, text=label, bg=BG, fg=MUTE, font=(FONT[0], 9)).pack(anchor="e")
             self.stats[key] = num
-        self.tg_label = tk.Label(right, text="○  텔레그램 꺼짐", bg=CARD, fg=MUTE, font=(FONT[0], 10),
+        tg_box = tk.Frame(right, bg=BG)
+        tg_box.pack(side="left", padx=(6, 0))
+        self.tg_label = tk.Label(tg_box, text="○  텔레그램 꺼짐", bg=CARD, fg=MUTE, font=(FONT[0], 10),
                                  padx=16, pady=8, highlightbackground=LINE, highlightthickness=1)
-        self.tg_label.pack(side="left", padx=(6, 0))
-        link = tk.Label(right, text="📋 텔레그램 주문표 보기", bg=BG, fg=ACCENT, cursor="hand2", font=(FONT[0], 10, "underline"))
-        link.pack(side="left", padx=(16, 0))
+        self.tg_label.pack(anchor="e")
+        link = tk.Label(tg_box, text="📋 텔레그램 주문표 보기", bg=BG, fg=ACCENT, cursor="hand2", font=(FONT[0], 10, "underline"))
+        link.pack(anchor="e", pady=(3, 0))  # 옆에 두면 창이 좁을 때 잘려서 아래에
         link.bind("<Button-1>", lambda e: self.daylist_window())
         self.count = tk.Label(root)  # (예전 코드 호환용, 화면에는 안 보임)
         tk.Frame(root, bg=LINE, height=1).pack(fill="x", padx=36)
@@ -784,6 +786,7 @@ class App:
         self.up_btn.pack(side="right", padx=8)
         ttk.Button(bot, text="엑셀 저장", style="Ghost.TButton", command=self.export).pack(side="right")
         ttk.Button(bot, text="접수 목록", style="Ghost.TButton", command=self.history_window).pack(side="right", padx=(0, 8))
+        ttk.Button(bot, text="지안 택배", style="Ghost.TButton", command=lambda: self.history_window(jian_all=True)).pack(side="right", padx=(0, 8))
         for b in bot.winfo_children():  # 창이 작아도 버튼이 모두 보이게 글자 길이만큼만
             if b is not self.go_btn:
                 b.config(width=-4)
@@ -1056,21 +1059,23 @@ class App:
         load()
         return win
 
-    def history_window(self):
-        """우체국에 실제로 접수된 주문을 날짜별로 보고 엑셀로 저장하는 창."""
+    def history_window(self, jian_all=False):
+        """우체국에 실제로 접수된 주문을 날짜별로 보고 엑셀로 저장하는 창. jian_all: 지안 택배를 모든 날짜 한 번에"""
         import history
         try:
             history.import_old(self.orders)
-            days = history.by_day(history.fill_original(history.load(), self.orders))
+            app_rows = history.fill_original(history.load(), self.orders)
+            every = epost_list.combined(app_rows)  # 앱 기록 + 우체국 목록에서 찾아온 것
         except Exception as e:
             messagebox.showerror("접수 목록", f"접수 기록을 읽지 못했어요: {e}")
             return
         win = tk.Toplevel(self.root)
-        win.title("접수 목록")
+        days = []
+        win.title("지안 택배" if jian_all else "접수 목록")
         win.configure(bg=CARD, padx=24, pady=20)
         win.geometry(f"{min(1180, win.winfo_screenwidth() - 60)}x{min(620, win.winfo_screenheight() - 120)}")
         win.transient(self.root)
-        tk.Label(win, text="우체국에 접수된 주문 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
+        tk.Label(win, text="지안 택배 모두 보기 (송장을 뽑아 보낸 것)" if jian_all else "우체국에 접수된 주문 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
         info = tk.Label(win, text="", bg=CARD, fg=MUTE, font=(FONT[0], 9))
         info.pack(anchor="w", pady=(4, 8))
         sbar = tk.Frame(win, bg=CARD)
@@ -1080,8 +1085,8 @@ class App:
         find.pack(side="left")
         ttk.Button(sbar, text="지우기", style="Small.TButton",
                    command=lambda: (find.delete(0, "end"), on_find(), find.focus_set())).pack(side="left", padx=8)
-        jian = tk.BooleanVar(win, value=False)
-        tk.Checkbutton(sbar, text="지안 주문만", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
+        jian = tk.BooleanVar(win, value=jian_all)
+        tk.Checkbutton(sbar, text="지안 주문만", variable=jian, command=lambda: fill(), bg=CARD, fg=TEXT, activebackground=CARD,
                        selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right")
         tk.Label(sbar, text="이름, 전화번호(뒤 4자리도 돼요), 주소, K번호로 모든 날짜에서 찾아요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
         bar = tk.Frame(win, bg=CARD)
@@ -1105,8 +1110,23 @@ class App:
                                    ("kind", "토마토 종류", 90), ("weight", "주문 무게", 65), ("labels", "송장", 45), ("memo", "메모", 110)), "browse")
         lbox.pack(side="left", fill="y", padx=(0, 14))
         rbox.pack(side="left", fill="both", expand=True)
-        for d, rs in days:
-            left.insert("", "end", iid=d, values=(d, f"{len(rs)}장", f"{history.kg(rs)}kg"))
+
+        def fill(whole=False):
+            """왼쪽 날짜들을 다시 채움. 고른 날짜는 그대로, whole 이면 모든 날짜"""
+            keep = set(left.selection())
+            days[:] = history.by_day([r for r in every if daylist.is_jian(r)] if jian.get() else every)
+            left.delete(*left.get_children())
+            for d, rs in days:
+                left.insert("", "end", iid=d, values=(d, f"{len(rs)}장", f"{history.kg(rs)}kg"))
+            want = [d for d, _ in days if whole or d in keep] or [d for d, _ in days[:1]]
+            if not query():
+                left.selection_set(want)
+            show()
+
+        def reload():
+            nonlocal every
+            every = epost_list.combined(app_rows)
+            fill(jian_all)
 
         def query():
             return find.get().strip()
@@ -1120,7 +1140,7 @@ class App:
             if query():
                 left.selection_set(())
             elif days and not left.selection():
-                left.selection_set(days[0][0])
+                left.selection_set([d for d, _ in days] if jian_all else days[0][0])
             show()
 
         def picked():
@@ -1130,23 +1150,25 @@ class App:
             else:
                 sel = set(left.selection())
                 rows = [r for d, rs in days if d in sel for r in rs]
-            return [r for r in rows if daylist.is_jian(r)] if jian.get() else rows
+            return rows
 
         def show(*_):
             right.delete(*right.get_children())
             rows = picked()
             orders = history.orders_of(rows)
-            if query():
+            whole = len(days) > 1 and len(left.selection()) == len(days)
+            if query() or whole:
                 orders.reverse()  # 최근 주문부터
             for i, r in enumerate(orders, 1):
                 right.insert("", "end", values=(i, r["date"], r["name"], r["phone"], r["address"], r["kind"], f"{r['weight']}kg" if r["weight"] else "",
                                                 f"{r['labels']}장", daylist._extra(r)))
-            old = " · 예전 주문은 '주문 들어온 날짜'로 넣었어요" if any(r.get("note") for r in rows) else ""
+            old = " · 예전 주문은 '주문 들어온 날짜'로 넣었어요" if any(r.get("note") == history.OLD for r in rows) else ""
             if query():
                 info.config(text=f"'{query()}' 찾음: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg · 마지막 접수 {orders[0]['date']}{old}"
                             if orders else f"'{query()}' (으)로 접수된 주문이 없어요. 이름 일부나 전화번호 뒤 4자리로도 찾아보세요.")
                 return
-            info.config(text=f"고른 날: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg{old}" if days else
+            info.config(text=f"{'모든 날짜' if whole else '고른 날'}: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg{old}" if days else
+                        "아직 지안 택배 기록이 없어요. 아래 [우체국에서 찾아오기] 를 눌러 주세요." if jian.get() else
                         "아직 기록이 없어요. 지금부터 우체국에 등록되는 주문이 날짜별로 쌓여요.")
 
         def excel(rows, tag):
@@ -1168,7 +1190,9 @@ class App:
             if not self.tg or not self.cfg["allowed"]:
                 messagebox.showinfo("텔레그램", "텔레그램이 연결돼 있지 않아요.", parent=win)
                 return
-            day, rows = sel[0], daylist.from_labels(picked())
+            day, rows = sel[0], daylist.from_labels([r for r in picked() if r.get("source") != epost_list.LISTED])
+            if not rows:
+                return messagebox.showinfo("텔레그램", "이 날은 앱으로 등록한 주문이 없어요.", parent=win)
             if not messagebox.askyesno("텔레그램", f"{daylist.title(rows, day, '송장 목록')}\n\n이 표를 텔레그램 방에 올릴까요?", parent=win):
                 return
             tg_btn.config(state="disabled")
@@ -1184,18 +1208,20 @@ class App:
         win.find, win.jian = find, jian
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="전체 엑셀", style="Small.TButton",
-                   command=lambda: excel([r for r in epost_list.combined([r for _, rs in days for r in rs]) if not jian.get() or daylist.is_jian(r)], "지안" if jian.get() else "전체")).pack(side="right", padx=(0, 8))
+                   command=lambda: excel([r for _, rs in days for r in rs], "지안" if jian.get() else "전체")).pack(side="right", padx=(0, 8))
         ttk.Button(bar, text="보이는 것 엑셀", style="Ink.TButton",
                    command=lambda: excel(picked(), "검색" if query() else left.selection()[0] if len(left.selection()) == 1 else "고른날")
                    ).pack(side="right", padx=(0, 8))
         tg_btn = ttk.Button(bar, text="텔레그램에 올리기", style="Small.TButton", command=to_telegram)
         tg_btn.pack(side="right", padx=(0, 8))
         ttk.Button(bar, text="생산량 보기", style="Ink.TButton",
-                   command=lambda: self.production_window([r for _, rs in days for r in rs], win)).pack(side="right", padx=(0, 8))
-        tk.Label(bar, text="여러 날은 Ctrl 을 누른 채 날짜를 고르세요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
-        if days:
-            left.selection_set(days[0][0])
-        show()
+                   command=lambda: self.production_window(app_rows, win)).pack(side="right", padx=(0, 8))
+        ttk.Button(bar, text="모든 날짜", style="Small.TButton",
+                   command=lambda: (find.delete(0, "end"), fill(True))).pack(side="left")
+        ttk.Button(bar, text="우체국에서 찾아오기", style="Small.TButton",
+                   command=lambda: self.epost_list_window(app_rows, reload, win)).pack(side="left", padx=8)
+        win.reload, win.fill, win.info = reload, fill, info
+        fill(jian_all)
         find.focus_set()
         return win, left, right
 
@@ -2282,7 +2308,7 @@ class App:
             self.say(f"업데이트를 받지 못했어요 (인터넷 확인): {m[1]}")
         elif kind == "tg":
             on = m[1].startswith("🟢")
-            txt = m[1].replace("🟢 ", "").replace("❌ ", "")
+            txt = re.sub(r" \(@\w+\)$", "", m[1].replace("🟢 ", "").replace("❌ ", ""))  # 봇 이름까지 쓰면 옆 글자가 잘림
             self.tg_label.config(text=("●  " if on else "○  ") + txt,
                                  fg=OK_DOT if on else (BAD_FG if m[1].startswith("❌") else MUTE))
         elif kind == "add":

@@ -11,11 +11,13 @@ from pathlib import Path
 
 import history
 
+LISTED = "우체국 목록"  # 앱이 아니라 우체국 목록에서 온 택배
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "우체국목록.json"
 COLS = {"no": ("소포주문번호",), "box": ("포장박스명", "박스명"), "product": ("상품명",), "name": ("수취인명",),
-        "who": ("주문접수처명", "주문접수처")}
-DEFAULT = {"no": 0, "box": 1, "product": 3, "name": 4, "who": None}  # 제목 줄 없이 복사했을 때
+        "who": ("주문접수처명", "주문접수처"), "printed": ("출력여부",), "address": ("수취인주소",), "detail": ("수취인상세주소",),
+        "phone": ("이동통신", "전화번호"), "tracking": ("등기번호",)}
+DEFAULT = {"no": 0, "box": 1, "product": 3, "name": 4}  # 제목 줄 없이 복사했을 때
 
 
 def load():
@@ -36,16 +38,16 @@ def clear():
 
 
 def parse(text):
-    """복사한 표 → ({소포주문번호: 택배}, 뺀 수 {"2kg", "다른 곳"}, 못 읽은 줄들). 2kg 은 다른 판매처 주문이라 세지 않음"""
-    got, out, bad, at = {}, {"2kg": 0, "다른 곳": 0}, [], DEFAULT
+    """복사한 표 → ({소포주문번호: 택배}, 뺀 수 {"2kg", "다른 곳", "안 뽑음"}, 못 읽은 줄들). 2kg 은 다른 판매처 주문이라 세지 않음"""
+    got, out, bad, at = {}, {"2kg": 0, "다른 곳": 0, "안 뽑음": 0}, [], DEFAULT
     for line in (text or "").splitlines():
         cells = [c.strip().strip('"') for c in line.split("\t")]
         if not any(cells):
             continue
         if any(c in COLS["no"] for c in cells):  # 제목 줄: 칸 순서가 달라도 이름으로 찾음
-            at = {k: next((i for i, c in enumerate(cells) if c in names), None) for k, names in COLS.items()}
+            at = {k: next((cells.index(n) for n in names if n in cells), None) for k, names in COLS.items()}
             continue
-        cell = lambda k: cells[at[k]] if at[k] is not None and at[k] < len(cells) else ""
+        cell = lambda k: cells[at[k]] if at.get(k) is not None and at[k] < len(cells) else ""
         no, box = cell("no"), re.match(r"(\d+(?:\.\d+)?)\s*kg", cell("box"), re.I)
         try:
             day = f"{datetime.strptime(no[:8], '%Y%m%d'):%Y-%m-%d}" if re.fullmatch(r"\d{18}", no) else ""
@@ -57,8 +59,12 @@ def parse(text):
             out["다른 곳"] += 1
         elif float(box.group(1)) == 2:
             out["2kg"] += 1
+        elif cell("printed").startswith("미"):  # 송장을 아직 안 뽑은 것 = 보내지 않은 택배
+            out["안 뽑음"] += 1
         else:
             got[no] = {"date": day, "weight": f"{float(box.group(1)):g}", "product": cell("product"), "name": cell("name")}
+            more = {"address": f"{cell('address')} {cell('detail')}".strip(), "phone": cell("phone"), "tracking": cell("tracking")}
+            got[no].update({k: v for k, v in more.items() if v})
     return got, out, bad
 
 
@@ -90,7 +96,8 @@ def combined(rows):
     only, extra = _match(rows, listed)
     alone = {id(r) for r in extra}  # 목록과 짝이 맞은 앱 기록은 K번호가 없어도 지안 택배
     return [r if id(r) in alone else dict(r, receipt=r.get("receipt") or "오지안") for r in rows] + [dict({k: "" for k in history.KEEP}, id=no, name=listed[no]["name"], qty="1", weight=listed[no]["weight"],
-                        memo=listed[no]["product"], source="우체국 목록", date=listed[no]["date"], time="", receipt="오지안",
+                        phone=listed[no].get("phone", ""), address=listed[no].get("address", ""), tracking=listed[no].get("tracking", ""),
+                        memo=re.sub(r"(?<!\S)토마토(?!\S)", "", listed[no]["product"]).strip(), source=LISTED, date=listed[no]["date"], time="", receipt="오지안",
                         note="우체국 목록에서 넣음") for no in only]
 
 
@@ -99,12 +106,13 @@ def add(text, rows):
     import daylist
     got, skip, bad = parse(text)
     if not got and any(skip.values()):
-        return "지안 택배가 없어요. 다른 판매처 택배만 있는 목록이에요."
+        return "보낸 지안 택배가 없는 목록이에요. (다른 판매처 택배이거나 아직 송장을 안 뽑은 것)"
     if not got:
         return "넣을 택배를 찾지 못했어요. 엑셀에서 소포주문번호·포장박스명·초소형구분·상품명·수취인명 칸을 제목까지 복사해 주세요."
     data = load()
     new = sum(no not in data for no in got)
-    data.update(got)
+    for no, x in got.items():
+        data[no] = {**data.get(no, {}), **x}  # 먼저 넣은 주소·전화번호는 남김
     _save(data)
     only, extra = _match(rows, data)
     out = [f"{len(got)}건을 읽었어요 (새로 넣은 것 {new}건)."]
@@ -115,6 +123,8 @@ def add(text, rows):
         out.append(f"2kg {skip['2kg']}건은 다른 판매처 주문이라 뺐어요.")
     if skip["다른 곳"]:
         out.append(f"주문접수처가 오지안이 아닌 {skip['다른 곳']}건은 뺐어요.")
+    if skip["안 뽑음"]:
+        out.append(f"아직 송장을 안 뽑은 {skip['안 뽑음']}건은 뺐어요.")
     if bad:
         out.append(f"⚠️ 읽지 못한 줄 {len(bad)}개: {bad[0][:40]}")
     days = {x["date"] for x in got.values()}
