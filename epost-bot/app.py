@@ -26,6 +26,7 @@ from tkinter import messagebox, ttk
 
 import address_fix as af
 import daylist
+import epost_auto
 import epost_list
 import evening
 import order_parser as op
@@ -446,13 +447,13 @@ class Worker(threading.Thread):
                 self.ui_q.put(("error", ids, str(e) or e.__class__.__name__))
 
 
-    def find(self, Epost, start, end):
+    def find(self, Epost, start, end, quiet=False):
         """크롬을 새로 열어 찾고 닫음 → 등록할 때의 화면과 섞이지 않게"""
         c = self.cfg
         try:
             if self.ep:
                 self.ep.close()
-            self.ep = Epost(c["url"], c["show_browser"], c["user_id"], c["password"], c["auto_login"], c["confirm"])
+            self.ep = Epost(c["url"], c["show_browser"], c["user_id"], c["password"], c["auto_login"], c["confirm"], quiet=quiet)
             text = self.ep.find(start, end, "오지안", lambda t: self.ui_q.put(("find_note", t)))
             news = ("found", text)
         except Exception as e:
@@ -814,6 +815,7 @@ class App:
             traceback.print_exc()
         self.root.after(200, self.poll)
         self.root.after(20000, self.evening_tick)
+        self.root.after(60000, self.find_tick)
         self.new_data = None        # 받아서 시험까지 마친 새 버전 (쉬는 시간에 바꿈)
         self.last_act = time.time()  # 마지막으로 앱을 만지거나 주문·결과가 들어온 때
         for ev in ("<Key>", "<Button>"):
@@ -1221,6 +1223,9 @@ class App:
         ttk.Button(bar, text="우체국에서 찾아오기", style="Small.TButton",
                    command=lambda: self.epost_list_window(app_rows, reload, win)).pack(side="left", padx=8)
         win.reload, win.fill, win.info = reload, fill, info
+        if jian_all:
+            tk.Label(win, text=epost_auto.told() + (" · 매일 저녁 저절로 찾아와요" if epost_auto.load()["on"] else ""),
+                     bg=CARD, fg=MUTE, font=(FONT[0], 9)).place(relx=1.0, y=4, anchor="ne")
         fill(jian_all)
         find.focus_set()
         return win, left, right
@@ -1296,6 +1301,32 @@ class App:
         win.table, win.jian, win.show, win.excel = t, jian, show, excel
         return win
 
+    def find_tick(self):
+        """1분마다: 저절로 찾아올 때가 됐고 앱이 쉬는 중이면, 창을 띄우지 않고 지안 택배를 찾아옴"""
+        try:
+            if not getattr(self, "finding", False) and epost_auto.due() and self.resting():
+                self.finding, self.on_found = True, self.auto_found
+                self.worker.jobs.put((epost_auto.start(), datetime.now().date(), True))
+        except Exception:
+            self.finding = False
+            traceback.print_exc()
+        self.root.after(60000, self.find_tick)
+
+    def auto_found(self, kind, text):
+        if kind == "find_note":
+            return
+        import history
+        ok = kind == "found"
+        try:
+            if ok:
+                text = epost_list.add(text, history.load()) if text else "새로 보낸 오지안 택배가 없어요."
+            epost_auto.done(ok, text)
+        except Exception as e:
+            traceback.print_exc()
+            ok, text = False, str(e)
+            epost_auto.done(False, text)
+        self.say(("우체국에서 지안 택배를 찾아왔어요: " if ok else "지안 택배를 찾아오지 못했어요: ") + text.splitlines()[0])
+
     def epost_list_window(self, app_rows, done, parent):
         """우체국에서 지안 택배 목록을 찾아오거나, 복사한 목록을 붙여넣는 창"""
         win = tk.Toplevel(self.root)
@@ -1306,12 +1337,16 @@ class App:
         tk.Label(win, text="크롬이 열려 [운송장출력] 에서 주문접수처 '오지안' 을 조회하고, 끝나면 저절로 닫혀요. 인쇄는 하지 않아요.",
                  bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 10)).pack(anchor="w", pady=(4, 8))
         top = tk.Frame(win, bg=CARD)
-        top.pack(anchor="w", pady=(0, 18))
+        top.pack(anchor="w", pady=(0, 8))
         since = tk.StringVar(win, value=f"{datetime.now():%Y-%m}-01")
         ttk.Entry(top, textvariable=since, width=12).pack(side="left")
         tk.Label(top, text="부터 오늘까지", bg=CARD, fg=TEXT, font=(FONT[0], 10)).pack(side="left", padx=(6, 12))
         go = ttk.Button(top, text="찾아오기", style="Ink.TButton")
         go.pack(side="left")
+        auto = tk.BooleanVar(win, value=bool(epost_auto.load()["on"]))
+        tk.Checkbutton(win, text="매일 저녁 6시가 지나면 저절로 찾아오기 (창이 뜨지 않아요)", variable=auto, command=lambda: epost_auto.save(on=bool(auto.get())),
+                       bg=CARD, fg=TEXT, activebackground=CARD, selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(anchor="w")
+        tk.Label(win, text=epost_auto.told(), bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(anchor="w", pady=(2, 16))
         tk.Label(win, text="또는 직접 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 12, "bold")).pack(anchor="w")
         tk.Label(win, text="주문접수처를 '오지안' 으로 조회한 엑셀에서 소포주문번호·포장박스명·초소형구분·상품명·수취인명 칸을\n제목까지 복사해 아래에 붙여넣으세요. "
                            "같은 목록을 다시 넣어도 두 번 세지 않아요.", bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 10)).pack(anchor="w", pady=(4, 10))
@@ -1329,6 +1364,19 @@ class App:
             note.config(text=text)
             done()
 
+        asked = {}
+
+        def copy_screen():
+            """찾아오기가 안 됐을 때의 화면 기록(칸 이름만, 손님 정보 없음)을 복사 → 클로드에 붙여넣기"""
+            import epost_find
+            try:
+                text = epost_find.SCREEN.read_text(encoding="utf-8")
+            except OSError:
+                return note.config(text="아직 화면 기록이 없어요. [찾아오기] 가 안 됐을 때만 생겨요.")
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+            note.config(text="복사했어요. 클로드 대화창에 Ctrl+V 로 붙여넣어 주세요.")
+
         def news(kind, text):
             """찾아오기 소식. 창을 이미 닫았어도 찾은 것은 저장함"""
             if kind == "found":
@@ -1337,7 +1385,9 @@ class App:
                 except Exception as e:
                     text = f"찾았지만 넣지 못했어요: {e}"
             elif kind == "find_fail":
-                text = f"찾아오지 못했어요: {text}\n아래에 직접 붙여넣어도 돼요. 프로그램 폴더의 '우체국화면.txt' 를 보내 주시면 고칠 수 있어요."
+                text = f"찾아오지 못했어요: {text}\n아래에 직접 붙여넣어도 돼요. [화면 기록 복사] 를 누르고 클로드에 붙여넣어 주시면 고칠 수 있어요."
+            if kind != "find_note":
+                epost_auto.done(kind == "found" and asked["start"] <= epost_auto.start(), text)
             if not win.winfo_exists():
                 return self.say(text.replace("\n", " "))
             note.config(text=text)
@@ -1358,6 +1408,7 @@ class App:
                 return note.config(text="지금 우체국 작업 중이에요. 끝난 뒤에 눌러 주세요.")
             if self.worker.ep and not messagebox.askyesno("찾아오기", "열려 있는 우체국 크롬 창을 닫고 새로 열어요.\n인쇄가 아직이면 [아니요] 를 누르고 인쇄부터 해 주세요.\n\n지금 찾아올까요?", parent=win):
                 return
+            asked["start"] = start
             self.finding, self.on_found = True, news
             go.config(state="disabled")
             note.config(text="우체국을 여는 중이에요. 크롬 창은 만지지 말고 기다려 주세요.")
@@ -1380,9 +1431,10 @@ class App:
         bar.pack(fill="x")
         ttk.Button(bar, text="넣기", style="Ink.TButton", command=put).pack(side="left")
         ttk.Button(bar, text="넣은 목록 모두 지우기", style="Small.TButton", command=clear).pack(side="left", padx=8)
+        ttk.Button(bar, text="화면 기록 복사", style="Small.TButton", command=copy_screen).pack(side="left")
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         box.focus_set()
-        win.box, win.note, win.put, win.clear, win.since, win.fetch = box, note, put, clear, since, fetch
+        win.box, win.note, win.put, win.clear, win.since, win.fetch, win.copy = box, note, put, clear, since, fetch, copy_screen
         return win
 
     # ── 저녁 저장 (지안 주문 엑셀 → 고른 폴더) ──

@@ -33,10 +33,11 @@ def allow_local_print(ctx):
 
 
 class Epost:
-    def __init__(self, url, show_browser=True, user_id="", password="", auto_login=False, confirm=True):
+    def __init__(self, url, show_browser=True, user_id="", password="", auto_login=False, confirm=True, quiet=False):
+        self.quiet = quiet  # 저절로 찾아올 때: 창을 띄우지 않고, 로그인을 기다리지 않음
         # 예전 설정(ship.epost.go.kr)이면 실제 사이트 주소로 바꿉니다
         self.url = SITE if (not url or "ship.epost.go.kr" in url) else url
-        self.show = show_browser
+        self.show = show_browser and not quiet
         self.user_id = user_id
         self.password = password
         self.auto_login = auto_login and bool(user_id and password)
@@ -63,7 +64,7 @@ class Epost:
                 headless=not self.show,
                 accept_downloads=True,
                 no_viewport=True,
-                args=["--start-maximized"] + LOCAL_PRINT_ARGS,
+                args=["--window-size=1920,1080" if self.quiet else "--start-maximized"] + LOCAL_PRINT_ARGS,
                 # 확장 프로그램을 끄지 않음 (우체국 라벨 인쇄가 설치된 프로그램·확장과 통신할 수 있게)
                 ignore_default_args=["--disable-extensions",
                                      "--disable-component-extensions-with-background-pages"],
@@ -106,6 +107,8 @@ class Epost:
             if self.auto_login:
                 notify("🔐 우체국에 자동으로 로그인할게요.")
                 epost_steps.login(pg, self.user_id, self.password)
+            if self.quiet and not epost_steps.is_logged_in(pg):
+                raise RuntimeError("우체국 로그인이 안 됐어요. 첫 화면의 [우체국 로그인] 에서 아이디·비밀번호와 자동 로그인을 확인해 주세요")
             if not epost_steps.is_logged_in(pg):
                 if self.auto_login:
                     notify("⚠️ 자동 로그인이 안 됐어요. 아이디/비밀번호가 맞는지 프로그램의 [우체국 로그인] 에서 확인해 주세요.")

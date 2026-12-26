@@ -75,34 +75,60 @@ def _dates(page):
     return [i for i in _beside(page, "검색일자") if re.fullmatch(r"\d{4}\D?\d{2}\D?\d{2}", i["v"].strip())][:2]
 
 
+def _focus(page, box):
+    """칸을 사람처럼 위치로 누름. 우체국 화면은 칸 위를 다른 층이 덮고 있어 칸을 직접 누르면 멈춤(2026-12-26)"""
+    page.mouse.click(box["x"] + min(box["w"] / 2, 30), box["cy"])
+    page.wait_for_timeout(200)
+    page.evaluate("id => { const e = document.getElementById(id); if (e && document.activeElement !== e) e.focus(); }", box["id"])
+
+
+def _pick(page, word):
+    """주문접수처 칸 오른쪽 화살표를 눌러 펼친 목록에서 word 를 고름"""
+    now = lambda: (_beside(page, "주문접수처") + [{"v": ""}])[0]["v"].strip()
+    for _ in range(2):
+        if now() == word:
+            return True
+        box = _beside(page, "주문접수처")[0]
+        spot = page.evaluate("""id => { const e = document.getElementById(id); const r = e && e.getBoundingClientRect();
+            return r && r.width ? {cx: r.left + r.width / 2, cy: r.top + r.height / 2} : null; }""",
+                             re.sub(r"_comboedit_input$", "_dropbutton", box["id"]))
+        _click(page, spot or {"cx": box["x"] + box["w"] + 8, "cy": box["cy"]})
+        page.wait_for_timeout(800)
+        items = [s for s in page.evaluate(LEAF, word) if box["x"] - 10 <= s["x"] <= box["x"] + box["w"] and abs(s["cy"] - box["cy"]) > 6]
+        if items:  # 아래 표에도 같은 글자가 있을 수 있어 칸에서 가장 가까운 것
+            _click(page, min(items, key=lambda s: abs(s["cy"] - box["cy"])))
+            page.wait_for_timeout(600)
+    return now() == word
+
+
 def _set_date(page, k, day):
     want = f"{day:%Y%m%d}"
     now = lambda: re.sub(r"\D", "", (_dates(page) + [{"v": ""}] * 2)[k]["v"])
-    box = page.locator(f'[id="{_dates(page)[k]["id"]}"]')
-    for text in (want, f"{day:%Y-%m-%d}"):
+    for text in (want, f"{day:%Y-%m-%d}", want):
         if now() == want:
             return
-        box.click()
-        box.press("Control+a")
-        box.press_sequentially(text, delay=40)
-        box.press("Tab")
-        page.wait_for_timeout(400)
+        box = _dates(page)[k]
+        _focus(page, box)
+        page.keyboard.press("Control+a")
+        page.keyboard.type(text, delay=40)
+        page.keyboard.press("Tab")
+        page.wait_for_timeout(500)
     if now() != want:
         raise RuntimeError(f"날짜 칸에 {day:%Y-%m-%d} 을 넣지 못했어요")
 
 
-def _search(page, start, end, receipt):
+def _search(page, start, end, receipt, msgs):
     """기간·주문접수처를 맞추고 [조회] → 총건수"""
     order = [(0, start), (1, end)]
     if f"{start:%Y%m%d}" > re.sub(r"\D", "", _dates(page)[1]["v"]):
         order.reverse()  # 시작일이 끝일보다 늦어지는 순간이 없게
     for k, d in order:
         _set_date(page, k, d)
-    box = _beside(page, "주문접수처")[0]["id"]
-    if not st.set_combo(page, re.sub(r"_comboedit_input$", "", box), receipt):
+    if not _pick(page, receipt):
         raise RuntimeError(f"주문접수처에서 '{receipt}' 을(를) 고르지 못했어요")
     for k, d in ((0, start), (1, end)):
         _set_date(page, k, d)  # 사이트가 날짜를 되돌렸으면 다시
+    msgs.clear()  # 여기부터는 [조회] 에 대한 알림만
     _click(page, _button(page, "조회"))
     page.wait_for_timeout(2000)
     last, same, since = None, 0, time.time()
@@ -178,12 +204,13 @@ def find(page, start, end, receipt, tell):
     st.watch_dialogs(page, msgs)
     try:
         open_screen(page)
+        page.wait_for_timeout(1500)
+        st.clear_popups(page)  # 화면을 가리는 안내창이 있으면 닫음
         out = []
         for a, b in months(start, end):
             tell(f"{a:%m/%d}~{b:%m/%d} {receipt} 택배를 찾는 중이에요…")
-            msgs.clear()
-            n = _search(page, a, b, receipt)
-            no = [m for m in msgs if not re.search(r"(자료|데이터|내역|결과|건).{0,8}없", m)]
+            n = _search(page, a, b, receipt, msgs)
+            no = [m for m in msgs if "소포기업간연계" not in m and not re.search(r"(자료|데이터|내역|결과|건).{0,8}없", m)]
             if no and (not n or st.rejected(no)):  # '0건' 이 아니라 조회가 거절된 것
                 raise RuntimeError("우체국이 조회를 받지 않았어요")
             if n:
@@ -198,7 +225,7 @@ def find(page, start, end, receipt, tell):
             note_screen(page, str(e))
         except Exception:
             pass
-        raise RuntimeError(str(e).splitlines()[0][:150] + (f" / 우체국 알림: {msgs[-1][:100]}" if msgs else "")) from e
+        raise RuntimeError(str(e).splitlines()[0][:150] + (f" / 우체국 알림: {msgs[-1].splitlines()[0][:100]}" if msgs else "")) from e
 
 
 def note_screen(page, why):
@@ -209,4 +236,7 @@ def note_screen(page, why):
                     return [r.width > 0 && r.height > 0 && (e.tagName === 'INPUT' || t), e.id, Math.round(r.left), Math.round(r.top), t]; })
         .filter(a => a[0]).slice(0, 600).map(a => a.slice(1).join(' | '))""")
     rows = [re.sub(r"(?<= \| )[^|]*\d[\d-]{7,}[^|]*$", "#", r) for r in rows]  # 글에 긴 번호가 있으면 가림
+    tops = page.evaluate("""list => list.map(([n, x, y]) => { const e = document.elementFromPoint(x, y); return n + ' 위: ' + (e ? e.tagName + ' ' + e.id : '없음'); })""",
+                         [[i["id"], i["x"] + 20, i["cy"]] for i in _dates(page) + _beside(page, "주문접수처")[:1]])
+    rows = tops + rows
     SCREEN.write_text(f"{time.strftime('%Y-%m-%d %H:%M')} 문제: {why.splitlines()[0]}\n" + "\n".join(rows), encoding="utf-8")

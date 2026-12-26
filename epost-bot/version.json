@@ -1,7 +1,7 @@
 {
-  "version": 102,
+  "version": 103,
   "date": "2026.12.26",
-  "note": "첫 화면에 [지안 택배]: 송장을 뽑아 보낸 지안 택배를 모든 날짜 한 번에 보기. 위쪽 주문표 글자가 가려지던 것 고침",
+  "note": "지안 택배(오지안)를 매일 저녁 저절로 찾아옴 (창이 뜨지 않음). [찾아오기] 가 날짜 칸에서 멈추던 것 고침",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
@@ -31,6 +31,7 @@
     "점검하기.bat",
     "evening.py",
     "epost_list.py",
-    "epost_find.py"
+    "epost_find.py",
+    "epost_auto.py"
   ]
 }
