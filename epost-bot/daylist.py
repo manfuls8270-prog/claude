@@ -93,8 +93,8 @@ K_CODE = re.compile(r"(?<![A-Za-z0-9])[Kk]\s?\d{1,4}(?![\dA-Za-z])")  # K12, k17
 
 
 def is_jian(r):
-    """지안 님이 베트남 손님에게 받은 주문인지: K번호가 있거나(사장님이 알려 준 규칙) 지안 님이 올린 것"""
-    return bool(K_CODE.search(f"{r.get('memo') or ''} {r.get('item') or ''}")) or "지안" in f"{r.get('who') or ''} {r.get('source') or ''}"
+    """지안 님이 베트남 손님에게 받은 주문인지: K번호가 있거나, 지안 님이 올렸거나, 우체국 주문접수처가 오지안인 것 (사용자 설명)"""
+    return bool(K_CODE.search(f"{r.get('memo') or ''} {r.get('item') or ''}")) or "지안" in f"{r.get('who') or ''} {r.get('source') or ''} {r.get('receipt') or ''}"
 
 
 def days(who=None):
@@ -276,7 +276,15 @@ def as_html(rows, day, start=0, stop=None, new_from=None, name="주문 목록"):
 # ── 토마토 종류 (포장하는 분들이 무엇을 담을지) ──
 NUMBER = re.compile(r"\d{1,2}(?:\s*번)?(?:\s*[~,]\s*\d{1,2})?\s*번(?!길|지|출구)(?:\s*~\s*(?:특상|특|상|중|하|등외|등)(?![가-힣])|\s+(?:특상|특|상|중|하|등외)(?![가-힣]))?")
 VARIETY = re.compile(r"(대추방울|방울|완숙|로얄|대저|짭짤이|찰|흑)(?:\s*(?:토마토|과))?")
+GRADE = re.compile(r"(?<![가-힣~])(초록색?|초|비품|특상|특|상)(?:\s*토마토)?(?![가-힣])")  # 번호 없이 적는 종류
 NO_KIND = "종류 안 적힘"
+
+
+def _grade(memo, alone):
+    """번호 말고 적힌 종류. '초록 k7'·'k15 초' → 초록, 'k16 비품' → 비품. '상' 은 다른 종류가 없을 때(alone)만"""
+    m = GRADE.search(NUMBER.sub(" ", SPLIT.sub(" ", memo)))
+    g = m and m.group(1)
+    return "초록" if g and g[0] == "초" else g if g and (alone or g == "비품") else ""
 
 
 def kind(r):
@@ -287,7 +295,7 @@ def kind(r):
     if not v and r["item"] and r["item"] != "토마토":
         names = [r["item"]]  # 처음 보는 상품 이름은 적힌 그대로
     nums = list(dict.fromkeys(re.sub(r"\s*~\s*", "~", re.sub(r"(\d)\s+번", r"\1번", m.group(0))).strip() for m in NUMBER.finditer(r["memo"])))
-    return " ".join(x for x in (names[0], " + ".join(nums)) if x) or NO_KIND
+    return " ".join(x for x in (names[0], " + ".join(nums), _grade(r["memo"], not (names[0] or nums))) if x) or NO_KIND
 
 
 def by_kind(rows):
@@ -302,6 +310,8 @@ def by_kind(rows):
 def _extra(r):
     """종류 말고 메모에 더 적힌 말 (포장할 때 놓치면 안 되므로 그대로 보여 줌)"""
     t = VARIETY.sub(" ", NUMBER.sub(" ", r["memo"]))
+    if _grade(r["memo"], False) or _grade(r["memo"], True) == kind(r):  # 종류로 보인 말은 빼고
+        t = GRADE.sub(" ", t, count=1)
     words = [w for w in t.split() if re.search(r"[가-힣A-Za-z0-9]", w)]
     return " ".join(([r["qty"] + "박스"] if r["qty"] else []) + words)
 

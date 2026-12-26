@@ -26,6 +26,7 @@ from tkinter import messagebox, ttk
 
 import address_fix as af
 import daylist
+import epost_list
 import evening
 import order_parser as op
 
@@ -1056,7 +1057,7 @@ class App:
         ttk.Button(sbar, text="지우기", style="Small.TButton",
                    command=lambda: (find.delete(0, "end"), on_find(), find.focus_set())).pack(side="left", padx=8)
         jian = tk.BooleanVar(win, value=False)
-        tk.Checkbutton(sbar, text="지안 주문만 (K번호)", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
+        tk.Checkbutton(sbar, text="지안 주문만", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
                        selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right")
         tk.Label(sbar, text="이름, 전화번호(뒤 4자리도 돼요), 주소, K번호로 모든 날짜에서 찾아요.", bg=CARD, fg=MUTE, font=(FONT[0], 9)).pack(side="left")
         bar = tk.Frame(win, bg=CARD)
@@ -1159,7 +1160,7 @@ class App:
         win.find, win.jian = find, jian
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="전체 엑셀", style="Small.TButton",
-                   command=lambda: excel([r for _, rs in days for r in rs if not jian.get() or daylist.is_jian(r)], "지안" if jian.get() else "전체")).pack(side="right", padx=(0, 8))
+                   command=lambda: excel([r for r in epost_list.combined([r for _, rs in days for r in rs]) if not jian.get() or daylist.is_jian(r)], "지안" if jian.get() else "전체")).pack(side="right", padx=(0, 8))
         ttk.Button(bar, text="보이는 것 엑셀", style="Ink.TButton",
                    command=lambda: excel(picked(), "검색" if query() else left.selection()[0] if len(left.selection()) == 1 else "고른날")
                    ).pack(side="right", padx=(0, 8))
@@ -1185,8 +1186,9 @@ class App:
         top = tk.Frame(win, bg=CARD)
         top.pack(fill="x")
         tk.Label(top, text="택배 생산량 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(side="left")
-        jian = tk.BooleanVar(win, value=any(daylist.is_jian(r) for r in rows))
-        tk.Checkbutton(top, text="지안 주문만 (K번호)", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
+        app_rows, rows = rows, epost_list.combined(rows)  # 앱을 쓰기 전 택배는 우체국 목록에서
+        jian = tk.BooleanVar(win, value=not rows or any(daylist.is_jian(r) for r in rows))
+        tk.Checkbutton(top, text="지안 주문만", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
                        selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right")
         tk.Label(win, text="우체국에 접수한 택배만 세요. 무게는 kg, 송장 1장을 1박스로 세요.", bg=CARD, fg=MUTE,
                  font=(FONT[0], 10)).pack(anchor="w", pady=(2, 10))
@@ -1213,7 +1215,7 @@ class App:
             t.configure(columns=[str(i) for i in range(len(heads))])
             for i, h in enumerate(heads):
                 t.heading(str(i), text=h, anchor="w" if i == 0 else "e")
-                t.column(str(i), width=150 if i == 0 else 100, minwidth=80, stretch=False, anchor="w" if i == 0 else "e")
+                t.column(str(i), width=130 if i == 0 else 84, minwidth=70, stretch=False, anchor="w" if i == 0 else "e")
             for name, each, total, boxes, n, is_sum in reversed(lines):
                 t.insert("", "end", tags=("sum",) if is_sum else (),
                          values=[name] + [f"{each[k]:g}" if each.get(k) else "-" for k in kinds] + [f"{total:g}", boxes, n])
@@ -1233,8 +1235,56 @@ class App:
         note.pack(side="left")
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="엑셀로 저장", style="Small.TButton", command=excel).pack(side="right", padx=(0, 8))
+
+        def reload():
+            nonlocal rows
+            rows = epost_list.combined(app_rows)
+            show()
+        ttk.Button(bar, text="우체국 목록 넣기", style="Ink.TButton",
+                   command=lambda: self.epost_list_window(app_rows, reload, win)).pack(side="right", padx=(0, 8))
         show()
         win.table, win.jian, win.show, win.excel = t, jian, show, excel
+        return win
+
+    def epost_list_window(self, app_rows, done, parent):
+        """우체국 사이트에서 복사한 지안 택배 목록을 붙여넣는 창"""
+        win = tk.Toplevel(self.root)
+        win.title("우체국 목록 넣기")
+        win.configure(bg=CARD, padx=24, pady=20)
+        win.transient(parent)
+        tk.Label(win, text="우체국에서 받은 지안 택배 목록 붙여넣기", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(anchor="w")
+        tk.Label(win, text="주문접수처를 '오지안' 으로 조회한 엑셀에서 소포주문번호·포장박스명·초소형구분·상품명·수취인명 칸을\n제목까지 복사해 아래에 붙여넣으세요. "
+                           "같은 목록을 다시 넣어도 두 번 세지 않아요.", bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 10)).pack(anchor="w", pady=(4, 10))
+        box = tk.Text(win, height=12, width=86, wrap="none", bg=CARD2, fg=TEXT, relief="flat", padx=8, pady=8, font=(FONT[0], 10))
+        box.pack(fill="both", expand=True)
+        note = tk.Label(win, text="", bg=CARD, fg=TEXT, justify="left", wraplength=640, font=(FONT[0], 10))
+        note.pack(anchor="w", pady=(10, 10))
+
+        def put():
+            try:
+                text = epost_list.add(box.get("1.0", "end"), app_rows)
+            except Exception as e:
+                note.config(text=f"넣지 못했어요: {e}")
+                return
+            note.config(text=text)
+            done()
+
+        def clear():
+            if messagebox.askyesno("우체국 목록", "지금까지 붙여넣은 우체국 목록을 모두 지울까요?\n앱의 접수 기록은 지워지지 않아요.", parent=win):
+                try:
+                    epost_list.clear()
+                except OSError as e:
+                    note.config(text=f"지우지 못했어요: {e}")
+                    return
+                note.config(text="붙여넣은 목록을 지웠어요.")
+                done()
+        bar = tk.Frame(win, bg=CARD)
+        bar.pack(fill="x")
+        ttk.Button(bar, text="넣기", style="Ink.TButton", command=put).pack(side="left")
+        ttk.Button(bar, text="넣은 목록 모두 지우기", style="Small.TButton", command=clear).pack(side="left", padx=8)
+        ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
+        box.focus_set()
+        win.box, win.note, win.put, win.clear = box, note, put, clear
         return win
 
     # ── 저녁 저장 (지안 주문 엑셀 → 고른 폴더) ──

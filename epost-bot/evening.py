@@ -107,9 +107,10 @@ def summary(today=None):
 
 def _with_production(path):
     """받은 주문 엑셀 맨 앞에, 우체국에 실제로 접수한 지안 주문의 생산량 장을 넣음"""
+    import epost_list
     import history
     from openpyxl import load_workbook
-    done = [r for r in history.load() if daylist.is_jian(r)]
+    done = [r for r in epost_list.combined(history.load()) if daylist.is_jian(r)]
     if done:
         wb = load_workbook(path)
         history.add_production(wb, history.orders_of(done))

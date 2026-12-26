@@ -629,13 +629,17 @@ def fill_weight(page, kg):
 
 
 def product_text(o):
-    """상품명 칸에 넣을 글: 메모의 코드(k10 등) + 상품 이름 (+ 수량). 예: 'k10 로얄토마토', 'k3 토마토 2박스'"""
+    """상품명 칸에 넣을 글: 메모의 코드(k10 등) + 상품 이름 (+ 수량). 예: 'k10 로얄토마토', 'K4 5번 토마토', 'k3 토마토 2박스'
+    토마토 종류(4번·초록·상 …)도 넣어, 나중에 우체국 목록만 보고도 종류별로 셀 수 있게 합니다. 맨 뒤 낱말은 늘 상품 이름"""
+    import daylist
     codes = re.findall(r"(?<![A-Za-z])[A-Za-z]{1,3}\d{1,4}(?!\d)", o.get("memo") or "")
     item = o.get("item") or ""
     qty = str(o.get("qty") or "1")
     if qty not in ("", "1"):
         item = f"{item} {qty}박스".strip()
-    return " ".join(codes + [item]).strip()
+    k = daylist.kind({"item": "", "memo": daylist.SPLIT.sub(" ", o.get("memo") or "")})
+    kinds = [] if k == daylist.NO_KIND else [w for w in re.sub(r"[~+,]", " ", k).split() if w not in item]
+    return " ".join(codes + kinds + [item]).strip()
 
 
 def log_step(text):
