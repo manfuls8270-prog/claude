@@ -1289,7 +1289,7 @@ class App:
         jian = tk.BooleanVar(win, value=not rows or any(daylist.is_jian(r) for r in rows))
         tk.Checkbutton(top, text="지안 주문만", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
                        selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right")
-        tk.Label(win, text="우체국에 접수한 택배와 오프라인 판매를 더한 물량이에요. 무게는 kg, 송장 1장을 1박스로 세요.", bg=CARD, fg=MUTE,
+        tk.Label(win, text="종류와 박스는 우체국에 접수한 택배만이에요 (송장 1장 = 1박스). 오프라인 판매는 옆 칸에 따로 나와요.", bg=CARD, fg=MUTE,
                  font=(FONT[0], 10)).pack(anchor="w", pady=(2, 10))
         bar = tk.Frame(win, bg=CARD)
         bar.pack(side="bottom", fill="x", pady=(12, 0))
@@ -1311,7 +1311,7 @@ class App:
             kinds, lines = history.production(history.orders_of(picked()) + direct.orders())
             t.delete(*t.get_children())
             off = any(history.DIRECT in x[1] for x in lines)
-            heads = ["날짜"] + kinds + (["택배 kg", "오프라인 kg"] if off else []) + ["합계 kg", "박스", "주문"]
+            heads = ["날짜"] + kinds + (["택배 kg", "오프라인 kg", "모두 kg"] if off else ["합계 kg"]) + (["택배 박스", "택배 주문"] if off else ["박스", "주문"])
             t.configure(columns=[str(i) for i in range(len(heads))])
             for i, h in enumerate(heads):
                 t.heading(str(i), text=h, anchor="w" if i == 0 else "e")
@@ -1830,8 +1830,14 @@ class App:
         win.configure(bg=CARD, padx=24, pady=20)
         win.geometry(f"{min(1080, win.winfo_screenwidth() - 60)}x{min(620, win.winfo_screenheight() - 120)}")
         win.transient(parent)
-        tk.Label(win, text="오프라인 판매 (택배 없이 보낸 것)", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(anchor="w")
-        tk.Label(win, text="텔레그램 주문방에 '오프라인 판매' 라고 쓰고 '4번 8박스' 나 '5번 20kg' 처럼 올리면 여기에 적혀요. 송장은 만들지 않고 판매 물량에만 더해요.",
+        top = tk.Frame(win, bg=CARD)
+        top.pack(fill="x")
+        tk.Label(top, text="오프라인 판매 (택배 없이 보낸 것)", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(side="left")
+        mode = tk.StringVar(win, value="기록")
+        for text in ("날짜별 집계", "매월 집계", "기록"):
+            tk.Radiobutton(top, text=text, variable=mode, value=text, command=lambda: change(), bg=CARD, fg=TEXT, activebackground=CARD,
+                           selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right", padx=(8, 0))
+        tk.Label(win, text="텔레그램 주문방에 '오프라인 판매' 라고 쓰고 '4번 8박스' 나 '5번 20kg' 처럼 올리면 여기에 적혀요. 우체국에는 올리지 않고 판매 물량만 따로 적어요.",
                  bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(anchor="w", pady=(2, 10))
         form = tk.Frame(win, bg=CARD)
         form.pack(fill="x", pady=(0, 10))
@@ -1856,6 +1862,26 @@ class App:
         sb.pack(side="right", fill="y")
         t.pack(side="left", fill="both", expand=True)
         t.tag_configure("bad", foreground=BAD_FG)
+        sums = ttk.Treeview(area, show="headings", selectmode="browse")
+
+        def change():
+            """기록 ↔ 매월·날짜별 집계"""
+            t.pack_forget()
+            sums.pack_forget()
+            (t if mode.get() == "기록" else sums).pack(side="left", fill="both", expand=True)
+            sb.config(command=(t if mode.get() == "기록" else sums).yview)
+            cut.config(state="normal" if mode.get() == "기록" else "disabled")
+            if mode.get() != "기록":
+                t.selection_set(())
+                heads, lines = direct.table(mode.get() == "매월 집계")
+                sums.delete(*sums.get_children())
+                sums.configure(columns=[str(i) for i in range(len(heads))])
+                for i, h in enumerate(heads):
+                    sums.heading(str(i), text=h, anchor="e" if i else "w")
+                    sums.column(str(i), width=90 if i else 110, minwidth=70, stretch=False, anchor="e" if i else "w")
+                for x in lines:
+                    sums.insert("", "end", values=[x[0]] + [f"{n:g}" if n else "-" for n in x[1:]])
+        sums.configure(yscrollcommand=sb.set)
 
         def fill(text=""):
             rows = sorted(direct.load(), key=lambda r: (r["date"], r["id"]), reverse=True)
@@ -1866,6 +1892,7 @@ class App:
             lost = sum(not r["weight"] for r in rows)
             note.config(text=(text + " " if text else "") + f"모두 {len(rows)}건 · {sum(float(r['weight'] or 0) for r in rows):g}kg" + (f" · 무게를 적어야 하는 것 {lost}건 (빨간 줄, 아직 안 세요)" if lost else ""))
             write()
+            change()
 
         def write(r=None):
             for k, e in box.items():
@@ -1897,7 +1924,8 @@ class App:
         fix.grid(row=1, column=6)
         t.bind("<<TreeviewSelect>>", picked)
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
-        ttk.Button(bar, text="고른 줄 지우기", style="Small.TButton", command=remove).pack(side="left")
+        cut = ttk.Button(bar, text="고른 줄 지우기", style="Small.TButton", command=remove)
+        cut.pack(side="left")
         tk.Label(bar, text="박스 수만 적었을 때 한 박스", bg=CARD, fg=TEXT, font=(FONT[0], 10)).pack(side="left", padx=(24, 6))
         each = ttk.Entry(bar, width=5)
         each.insert(0, direct.box_kg())
@@ -1912,7 +1940,7 @@ class App:
             fill(f"앞으로 적는 것은 한 박스를 {direct.box_kg()}kg 으로 세요.")
             done()
         ttk.Button(bar, text="정하기", style="Small.TButton", command=set_each).pack(side="left")
-        win.each, win.set_each = each, set_each
+        win.each, win.set_each, win.mode, win.change, win.sums = each, set_each, mode, change, sums
         fill()
         win.table, win.box, win.put, win.remove, win.note = t, box, put, remove, note
         return win

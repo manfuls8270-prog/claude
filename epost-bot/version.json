@@ -1,7 +1,7 @@
 {
-  "version": 109,
+  "version": 110,
   "date": "2026.12.27",
-  "note": "오프라인 판매는 박스 수만 적어도 한 박스 5kg 으로 집계",
+  "note": "오프라인 판매를 택배와 섞지 않고 따로 집계 (매월·날짜별)",
   "files": [
     "CLAUDE.md",
     "address_fix.py",

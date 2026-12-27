@@ -215,6 +215,18 @@ def orders():
     return out
 
 
+def table(month=True):
+    """오프라인 판매만의 집계: (제목들, [기간, 종류마다 kg…, 박스, 합계 kg]) 최근 기간이 위"""
+    import history
+    rows, cut = orders(), 7 if month else 10
+    kinds = [k for k, _ in daylist.by_kind(rows)]
+    out = []
+    for p in sorted({r["date"][:cut] for r in rows}, reverse=True):
+        rs = [r for r in rows if r["date"][:cut] == p]
+        out.append([p] + [float(history.kg([r for r in rs if r["kind"] == k])) for k in kinds] + [sum(r["labels"] for r in rs), float(history.kg(rs))])
+    return ["기간"] + [f"{k} kg" for k in kinds] + ["박스", "합계 kg"], out
+
+
 def add_sheet(wb, only=""):
     """엑셀에 [오프라인 판매] 장을 넣음"""
     from openpyxl.styles import Font, PatternFill
@@ -231,4 +243,15 @@ def add_sheet(wb, only=""):
         c.font = Font(bold=True)
         c.fill = PatternFill("solid", fgColor="ECEBE7")
         ws.column_dimensions[c.column_letter].width = w
+    ws.freeze_panes = "A2"
+    ws = wb.create_sheet("오프라인 월별 집계")
+    heads, lines = table()
+    ws.append(heads)
+    for x in lines:
+        if x[0].startswith(only):
+            ws.append(x)
+    for c in ws[1]:
+        c.font = Font(bold=True)
+        c.fill = PatternFill("solid", fgColor="ECEBE7")
+        ws.column_dimensions[c.column_letter].width = 14
     ws.freeze_panes = "A2"

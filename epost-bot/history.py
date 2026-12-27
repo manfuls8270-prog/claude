@@ -131,18 +131,20 @@ def kg(rows):
 def production(orders):
     """우체국에 접수한 주문들(orders_of) → 날짜별·종류별 생산량. (종류들, 줄들), 달마다 합계 줄이 붙음. 손님 정보는 넣지 않음
     줄 = (이름, {종류: kg}, 합계 kg, 박스 수, 주문 수, 합계 줄인지). 송장 1장 = 1박스.
-    오프라인 판매(direct.orders)가 있으면 {DIRECT: 그 kg} 도 들어감. 주문 수에는 세지 않음"""
+    오프라인 판매(direct.orders)가 있으면 {DIRECT: 그 kg} 도 들어감. 종류·박스·주문 수는 택배만 (우체국에 없는 물량이라 섞지 않음), 합계 kg 만 둘을 더함"""
     import daylist
-    kinds = [k for k, _ in daylist.by_kind(orders)]
+    kinds = [k for k, _ in daylist.by_kind([r for r in orders if not r.get("direct")])]
 
     def line(name, rs, total=False):
         each = {}
-        for r in rs:
+        post = [r for r in rs if not r.get("direct")]
+        for r in post:
             each[r["kind"]] = each.get(r["kind"], 0) + daylist._float(r["weight"])
-        both, off = sum(each.values()), sum(daylist._float(r["weight"]) for r in rs if r.get("direct"))
+        off = sum(daylist._float(r["weight"]) for r in rs if r.get("direct"))
+        both = sum(each.values()) + off
         if off:
             each[DIRECT] = off
-        return name, each, both, sum(r["labels"] for r in rs), sum(not r.get("direct") for r in rs), total
+        return name, each, both, sum(r["labels"] for r in post), len(post), total
     out = []
     for m in sorted({r["date"][:7] for r in orders}):
         month = [r for r in orders if r["date"][:7] == m]
