@@ -1,7 +1,7 @@
 {
-  "version": 106,
+  "version": 107,
   "date": "2026.12.27",
-  "note": "지안 택배를 [운송장출력]·[우체국접수현황] 두 곳에서 맞춰 봄(보냄/출력만/미출력), 판매처별 실적과 매월 집계(월말 자동 저장), 작업 표시줄 아이콘 따로",
+  "note": "택배 없이 직접 보낸 것도 집계: 텔레그램에 '오프라인 판매 / 4번 8박스' 또는 [오프라인 판매] 창",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
@@ -34,6 +34,7 @@
     "epost_find.py",
     "epost_auto.py",
     "sellers.py",
-    "app.ico"
+    "app.ico",
+    "direct.py"
   ]
 }

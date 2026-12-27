@@ -12,6 +12,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "접수기록.json"
 KEEP = ("id", "name", "phone", "zip", "address", "addr_orig", "addr_sent", "item", "qty", "weight", "memo", "source")
+DIRECT = "\0직접"  # production 의 종류 칸에 함께 담는 오프라인 판매 무게의 이름
 OLD = "예전 주문 (주문 들어온 날짜)"
 COLS = (("date", "접수일", 12), ("time", "시각", 8), ("receipt", "주문접수처", 12), ("name", "받는 분", 16),
         ("phone", "전화번호", 16), ("address", "주소 (보낸 그대로)", 52),
@@ -129,7 +130,8 @@ def kg(rows):
 
 def production(orders):
     """우체국에 접수한 주문들(orders_of) → 날짜별·종류별 생산량. (종류들, 줄들), 달마다 합계 줄이 붙음. 손님 정보는 넣지 않음
-    줄 = (이름, {종류: kg}, 합계 kg, 박스 수, 주문 수, 합계 줄인지). 송장 1장 = 1박스"""
+    줄 = (이름, {종류: kg}, 합계 kg, 박스 수, 주문 수, 합계 줄인지). 송장 1장 = 1박스.
+    오프라인 판매(direct.orders)가 있으면 {DIRECT: 그 kg} 도 들어감. 주문 수에는 세지 않음"""
     import daylist
     kinds = [k for k, _ in daylist.by_kind(orders)]
 
@@ -137,7 +139,10 @@ def production(orders):
         each = {}
         for r in rs:
             each[r["kind"]] = each.get(r["kind"], 0) + daylist._float(r["weight"])
-        return name, each, sum(each.values()), sum(r["labels"] for r in rs), len(rs), total
+        both, off = sum(each.values()), sum(daylist._float(r["weight"]) for r in rs if r.get("direct"))
+        if off:
+            each[DIRECT] = off
+        return name, each, both, sum(r["labels"] for r in rs), sum(not r.get("direct") for r in rs), total
     out = []
     for m in sorted({r["date"][:7] for r in orders}):
         month = [r for r in orders if r["date"][:7] == m]
@@ -151,9 +156,10 @@ def add_production(wb, orders):
     from openpyxl.styles import Alignment, Font, PatternFill
     ws = wb.create_sheet("생산량", 0)
     kinds, lines = production(orders)
-    ws.append(["접수일"] + [f"{k} (kg)" for k in kinds] + ["합계 (kg)", "박스", "주문"])
+    split = any(DIRECT in x[1] for x in lines)
+    ws.append(["접수일"] + [f"{k} (kg)" for k in kinds] + (["택배 (kg)", "오프라인 판매 (kg)"] if split else []) + ["합계 (kg)", "박스", "주문"])
     for name, each, total, boxes, n, is_sum in lines:
-        ws.append([name] + [each.get(k, 0) for k in kinds] + [total, boxes, n])
+        ws.append([name] + [each.get(k, 0) for k in kinds] + ([total - each.get(DIRECT, 0), each.get(DIRECT, 0)] if split else []) + [total, boxes, n])
         if is_sum:
             for c in ws[ws.max_row]:
                 c.font = Font(bold=True)
@@ -167,8 +173,8 @@ def add_production(wb, orders):
     wb.active = 0
 
 
-def save_excel(rows, folder, tag):
-    """첫 장은 날짜별·종류별 생산량, 둘째 장은 날짜별 합계, 셋째 장은 주문 목록 (주문한 그대로 한 줄, 송장 수는 따로)."""
+def save_excel(rows, folder, tag, direct=None):
+    """direct: 오프라인 판매(direct.orders)도 생산량에 더함. 첫 장은 날짜별·종류별 생산량, 둘째 장은 날짜별 합계, 셋째 장은 주문 목록 (주문한 그대로 한 줄, 송장 수는 따로)."""
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
     folder.mkdir(exist_ok=True)
@@ -203,7 +209,10 @@ def save_excel(rows, folder, tag):
             sh.column_dimensions[c.column_letter].width = w
         sh.freeze_panes = "A2"
     wl.auto_filter.ref = wl.dimensions
-    add_production(wb, orders)
+    add_production(wb, orders + (direct or []))
+    if direct:
+        import direct as d
+        d.add_sheet(wb)
     path = folder / f"접수목록_{tag}_{datetime.now():%Y%m%d_%H%M%S}.xlsx"
     wb.save(path)
     return path

@@ -8,12 +8,14 @@ import os
 import re
 from datetime import datetime
 
+import direct
 import epost_auto
 import epost_list
 
 GRADES = ("로얄과", "못난이", "소과", "대과", "중소과", "2.5kg 로얄과")  # 사용자가 정한 분류
 NONE = "종류 안 적힘"
-REST, JIAN, ALL = "소계 (오지안 제외)", "오지안", "전체 합계"
+REST, JIAN, BOTH, ALL = "소계 (오지안 제외)", "오지안 택배", "오지안 합계", "전체 합계"
+OWN = (JIAN, direct.NAME)
 
 
 def _path():
@@ -71,28 +73,30 @@ def add(others, whole=None):
 
 def table(jian, month=True):
     """(제목들, [([기간, 판매처, 종류마다 박스 수…, 박스 합계, kg], 줄 종류)]) 최근 기간이 위.
-    jian: 보낸 지안 택배 기록(송장 1장 = 1줄). 지안 것은 분류가 달라(4번·5번·초록) 합계만"""
+    jian: 보낸 지안 택배 기록(송장 1장 = 1줄). 지안 것은 분류가 달라(4번·5번·초록) 합계만. 오프라인 판매도 함께 더함"""
     cut, got, rows = 7 if month else 10, {}, epost_list.sent(load().values())
     more = {r.get("grade", NONE) for r in rows} - {*GRADES, NONE}
     kinds = [*GRADES, *sorted(more)] + ([NONE] if any(r.get("grade", NONE) == NONE for r in rows) else [])
-    for who, r in [(x["who"], x) for x in rows] + [(JIAN, r) for r in jian]:
+    for who, r in [(x["who"], x) for x in rows] + [(JIAN, r) for r in jian] + [(direct.NAME, r) for r in direct.good()]:
         try:
             kg = float(r.get("weight") or 0)
         except ValueError:
             kg = 0.0
         n = got.setdefault(r["date"][:cut], {}).setdefault(who, [0] * (len(kinds) + 2))
-        if who != JIAN:
+        if who not in OWN:
             n[kinds.index(r.get("grade", NONE))] += 1
-        n[-2] += 1
+        n[-2] += r.get("boxes") or 0 if who == direct.NAME else 1  # 오프라인은 적은 박스 수 (무게만 적었으면 0)
         n[-1] += kg
     out = []
     plus = lambda ns: [sum(c) for c in zip([0] * (len(kinds) + 2), *ns)]
     for p in sorted(got, reverse=True):
-        rest = {w: n for w, n in got[p].items() if w != JIAN}
+        rest = {w: n for w, n in got[p].items() if w not in OWN}
         out += [([p, w, *n], "") for w, n in sorted(rest.items(), key=lambda x: (-x[1][-1], x[0]))]
         out.append(([p, REST, *plus(rest.values())], "sum"))
-        if JIAN in got[p]:
-            out.append(([p, JIAN, *got[p][JIAN]], ""))
+        own = [w for w in OWN if w in got[p]]
+        out += [([p, w, *got[p][w]], "") for w in own]
+        if direct.NAME in own:
+            out.append(([p, BOTH, *plus(got[p][w] for w in own)], "sum"))
         out.append(([p, ALL, *plus(got[p].values())], "all"))
     return ["기간", "판매처", *kinds, "박스 합계", "무게(kg)"], out
 
@@ -121,6 +125,7 @@ def save_excel(jian, path, only=""):
             c.fill = PatternFill("solid", fgColor="ECEBE7")
             ws.column_dimensions[c.column_letter].width = 24 if i == 1 else 14
         ws.freeze_panes = "A2"
+    direct.add_sheet(wb, only)
     wb.save(path)
     return path
 

@@ -27,6 +27,7 @@ from tkinter import messagebox, ttk
 import address_fix as af
 import daylist
 import epost_auto
+import direct
 import epost_list
 import sellers
 import evening
@@ -342,6 +343,14 @@ class Telegram(threading.Thread):
         elif cmd in ("/status", "현황", "/현황"):
             self.ui_q.put(("status_req", cid))
         else:
+            text, own = direct.split(text)  # '직접 / 받는 곳 / 5번 20kg' = 택배 없이 보낸 것
+            if own:
+                who = msg.get("from") or {}
+                name = (who.get("first_name", "") + " " + who.get("last_name", "")).strip() or who.get("username", "")
+                day = datetime.fromtimestamp(msg["date"]).date() if msg.get("date") else None  # 앱이 꺼져 있던 동안 온 글도 보낸 날로
+                self.ui_q.put(("direct", own, name, f"{cid}.{msg.get('message_id', time.time_ns())}", day))
+            if not text:
+                return
             orders = op.parse(text, self.cfg["products"], self.cfg["default_item"])
             if group:  # 단체방에서는 전화번호나 주소가 있는 글만 주문으로 봅니다 (잡담은 무시)
                 orders = [o for o in orders if o["phone"] or o["address"]]
@@ -1268,7 +1277,7 @@ class App:
         jian = tk.BooleanVar(win, value=not rows or any(daylist.is_jian(r) for r in rows))
         tk.Checkbutton(top, text="지안 주문만", variable=jian, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
                        selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right")
-        tk.Label(win, text="우체국에 접수한 택배만 세요. 무게는 kg, 송장 1장을 1박스로 세요.", bg=CARD, fg=MUTE,
+        tk.Label(win, text="우체국에 접수한 택배와 오프라인 판매를 더한 물량이에요. 무게는 kg, 송장 1장을 1박스로 세요.", bg=CARD, fg=MUTE,
                  font=(FONT[0], 10)).pack(anchor="w", pady=(2, 10))
         bar = tk.Frame(win, bg=CARD)
         bar.pack(side="bottom", fill="x", pady=(12, 0))
@@ -1287,23 +1296,25 @@ class App:
             return [r for r in rows if daylist.is_jian(r)] if jian.get() else rows
 
         def show():
-            kinds, lines = history.production(history.orders_of(picked()))
+            kinds, lines = history.production(history.orders_of(picked()) + direct.orders())
             t.delete(*t.get_children())
-            heads = ["접수일"] + kinds + ["합계 kg", "박스", "주문"]
+            off = any(history.DIRECT in x[1] for x in lines)
+            heads = ["날짜"] + kinds + (["택배 kg", "오프라인 kg"] if off else []) + ["합계 kg", "박스", "주문"]
             t.configure(columns=[str(i) for i in range(len(heads))])
             for i, h in enumerate(heads):
                 t.heading(str(i), text=h, anchor="w" if i == 0 else "e")
                 t.column(str(i), width=130 if i == 0 else 84, minwidth=70, stretch=False, anchor="w" if i == 0 else "e")
             for name, each, total, boxes, n, is_sum in reversed(lines):
                 t.insert("", "end", tags=("sum",) if is_sum else (),
-                         values=[name] + [f"{each[k]:g}" if each.get(k) else "-" for k in kinds] + [f"{total:g}", boxes, n])
+                         values=[name] + [f"{each[k]:g}" if each.get(k) else "-" for k in kinds]
+                         + ([f"{total - each.get(history.DIRECT, 0):g}", f"{each.get(history.DIRECT, 0):g}"] if off else []) + [f"{total:g}", boxes, n])
             note.config(text="" if lines else "아직 접수한 지안 주문이 없어요." if jian.get() else "아직 접수한 주문이 없어요.")
 
         def excel():
-            if not picked():
+            if not picked() and not direct.good():
                 return
             try:
-                p = history.save_excel(picked(), SAVE_DIR, "생산량_지안" if jian.get() else "생산량")
+                p = history.save_excel(picked(), SAVE_DIR, "생산량_지안" if jian.get() else "생산량", direct.orders())
             except Exception as e:
                 messagebox.showerror("택배 생산량", f"엑셀로 저장하지 못했어요: {e}", parent=win)
                 return
@@ -1320,6 +1331,7 @@ class App:
             show()
         ttk.Button(bar, text="우체국 목록 넣기", style="Ink.TButton",
                    command=lambda: self.epost_list_window(app_rows, reload, win)).pack(side="right", padx=(0, 8))
+        ttk.Button(bar, text="오프라인 판매", style="Small.TButton", command=lambda: self.direct_window(show, win)).pack(side="right", padx=(0, 8))
         show()
         win.table, win.jian, win.show, win.excel = t, jian, show, excel
         return win
@@ -1421,6 +1433,7 @@ class App:
         ttk.Button(bar, text="엑셀로 저장", style="Ink.TButton", command=excel).pack(side="right", padx=(0, 8))
         ttk.Button(bar, text="우체국에서 찾아오기", style="Small.TButton",
                    command=lambda: self.epost_list_window(app_rows, show, win)).pack(side="left")
+        ttk.Button(bar, text="오프라인 판매", style="Small.TButton", command=lambda: self.direct_window(show, win)).pack(side="left", padx=8)
         show()
         win.table, win.month, win.show, win.excel, win.note = t, month, show, excel, note
         return win
@@ -1780,11 +1793,130 @@ class App:
                     o["memo"] = " ".join(x for x in (o.get("memo"), f"[상자 {i + 1}/{len(g)}]") if x)
         return out
 
+    def add_direct(self, texts, who="", key="", day=None):
+        """'직접' 으로 시작하는 글들을 오프라인 판매로 저장. 송장은 만들지 않음"""
+        new = []
+        for i, t in enumerate(texts):
+            try:
+                new += direct.add(t, who, key and f"{key}.{i}", day)
+            except Exception as e:
+                traceback.print_exc()
+                self.problem(f"오프라인 판매를 저장하지 못했어요: {t[:200]} ({e.__class__.__name__}: {e})")
+                return self.say(f"오프라인 판매를 저장하지 못했어요. [오프라인 판매] 에서 넣어 주세요: {t[:60]}")
+        if not new:
+            return
+        lost = [r for r in new if not r["weight"]]
+        if lost:
+            self.say("오프라인 판매를 적었지만 " + ("한 박스가 몇 kg 인지 정해야 해요" if lost[0]["boxes"] else "무게를 읽지 못했어요") + f". [판매처별 실적] → [오프라인 판매] 에서 적어 주세요: {lost[0]['text'][:50]}")
+        else:
+            self.say("오프라인 판매를 적었어요: " + ", ".join(" ".join(x for x in (r["name"], r["kind"], r["weight"] + "kg") if x) for r in new))
+
+    def direct_window(self, done, parent):
+        """택배 없이 직접 보낸 것: 보기·넣기·고치기·지우기"""
+        win = tk.Toplevel(self.root)
+        win.title("오프라인 판매")
+        win.configure(bg=CARD, padx=24, pady=20)
+        win.geometry(f"{min(1080, win.winfo_screenwidth() - 60)}x{min(620, win.winfo_screenheight() - 120)}")
+        win.transient(parent)
+        tk.Label(win, text="오프라인 판매 (택배 없이 보낸 것)", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(anchor="w")
+        tk.Label(win, text="텔레그램 주문방에 '오프라인 판매' 라고 쓰고 '4번 8박스' 나 '5번 20kg' 처럼 올리면 여기에 적혀요. 송장은 만들지 않고 판매 물량에만 더해요.",
+                 bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(anchor="w", pady=(2, 10))
+        form = tk.Frame(win, bg=CARD)
+        form.pack(fill="x", pady=(0, 10))
+        box = {}
+        for i, (k, label, w) in enumerate((("date", "날짜", 12), ("name", "받는 곳", 20), ("kind", "토마토 종류", 12), ("boxes", "박스", 7), ("weight", "무게(kg)", 9))):
+            tk.Label(form, text=label, bg=CARD, fg=MUTE, font=(FONT[0], 9)).grid(row=0, column=i, sticky="w")
+            box[k] = ttk.Entry(form, width=w)
+            box[k].grid(row=1, column=i, sticky="w", padx=(0, 8))
+        bar = tk.Frame(win, bg=CARD)
+        bar.pack(side="bottom", fill="x", pady=(12, 0))
+        note = tk.Label(win, text="", bg=CARD, fg=TEXT, font=(FONT[0], 10))
+        note.pack(side="bottom", anchor="w", pady=(8, 0))
+        area = tk.Frame(win, bg=CARD)
+        area.pack(fill="both", expand=True)
+        cols = (("date", "날짜", 90), ("name", "받는 곳", 170), ("kind", "토마토 종류", 100), ("boxes", "박스", 60), ("weight", "무게(kg)", 80), ("who", "적은 사람", 110), ("text", "보낸 글", 300))
+        t = ttk.Treeview(area, show="headings", selectmode="extended", columns=[c[0] for c in cols])
+        for k, label, w in cols:
+            t.heading(k, text=label, anchor="w")
+            t.column(k, width=w, minwidth=60, stretch=k == "text", anchor="w")
+        sb = ttk.Scrollbar(area, orient="vertical", command=t.yview)
+        t.configure(yscrollcommand=sb.set)
+        sb.pack(side="right", fill="y")
+        t.pack(side="left", fill="both", expand=True)
+        t.tag_configure("bad", foreground=BAD_FG)
+
+        def fill(text=""):
+            rows = sorted(direct.load(), key=lambda r: (r["date"], r["id"]), reverse=True)
+            t.delete(*t.get_children())
+            for r in rows:
+                t.insert("", "end", iid=r["id"], tags=() if r["weight"] else ("bad",),
+                         values=(r["date"], r["name"], r["kind"], r.get("boxes") or "", r["weight"] or "무게 없음", r["who"], r["text"].replace("\n", " / ")))
+            lost = sum(not r["weight"] for r in rows)
+            note.config(text=(text + " " if text else "") + f"모두 {len(rows)}건 · {sum(float(r['weight'] or 0) for r in rows):g}kg" + (f" · 무게를 적어야 하는 것 {lost}건 (빨간 줄, 아직 안 세요)" if lost else ""))
+            write()
+
+        def write(r=None):
+            for k, e in box.items():
+                e.delete(0, "end")
+                e.insert(0, (r.get(k) or "") if r else f"{datetime.now():%Y-%m-%d}" if k == "date" else "")
+
+        def picked(*_):
+            rows = [r for r in direct.load() if r["id"] in t.selection()]
+            fix.config(state="normal" if len(rows) == 1 else "disabled")
+            if len(rows) == 1:
+                write(rows[0])
+
+        def put(rid=""):
+            try:
+                direct.put(*(box[k].get() for k in ("date", "name", "kind", "boxes", "weight")), rid=rid)
+            except (ValueError, OSError) as e:
+                return note.config(text=f"⚠️ {e}")
+            fill("고쳤어요." if rid else "넣었어요.")
+            done()
+
+        def remove():
+            ids = t.selection()
+            if ids and messagebox.askyesno("오프라인 판매", f"고른 {len(ids)}건을 지울까요? 판매 물량에서도 빠져요.", parent=win):
+                direct.remove(ids)
+                fill("지웠어요.")
+                done()
+        ttk.Button(form, text="새로 넣기", style="Ink.TButton", command=put).grid(row=1, column=5, padx=(4, 8))
+        fix = ttk.Button(form, text="고른 줄 고치기", style="Small.TButton", state="disabled", command=lambda: put(t.selection()[0]))
+        fix.grid(row=1, column=6)
+        t.bind("<<TreeviewSelect>>", picked)
+        ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
+        ttk.Button(bar, text="고른 줄 지우기", style="Small.TButton", command=remove).pack(side="left")
+        tk.Label(bar, text="박스 수만 적었을 때 한 박스", bg=CARD, fg=TEXT, font=(FONT[0], 10)).pack(side="left", padx=(24, 6))
+        each = ttk.Entry(bar, width=5)
+        each.insert(0, direct.box_kg())
+        each.pack(side="left")
+        tk.Label(bar, text="kg", bg=CARD, fg=TEXT, font=(FONT[0], 10)).pack(side="left", padx=(4, 6))
+
+        def set_each():
+            try:
+                direct.set_box_kg(each.get())
+            except (ValueError, OSError) as e:
+                return note.config(text=f"⚠️ {e}")
+            fill(f"한 박스를 {direct.box_kg()}kg 으로 세요.")
+            done()
+        ttk.Button(bar, text="정하기", style="Small.TButton", command=set_each).pack(side="left")
+        win.each, win.set_each = each, set_each
+        fill()
+        win.table, win.box, win.put, win.remove, win.note = t, box, put, remove, note
+        return win
+
     def read_paste(self):
         text = self.paste.get("1.0", "end").strip()
         if not text:
             self.say("붙여넣기 칸이 비어 있어요.")
             return
+        text, own = direct.split(text)
+        if own:
+            self.paste.delete("1.0", "end")
+            self.paste.insert("1.0", text)
+            self.add_direct(own, "붙여넣기")
+            if not text:
+                return
         orders = op.parse(text, self.cfg["products"], self.cfg["default_item"])
         if not orders:
             self.say("주문을 찾지 못했어요.")
@@ -2463,6 +2595,8 @@ class App:
             txt = re.sub(r" \(@\w+\)$", "", m[1].replace("🟢 ", "").replace("❌ ", ""))  # 봇 이름까지 쓰면 옆 글자가 잘림
             self.tg_label.config(text=("●  " if on else "○  ") + txt,
                                  fg=OK_DOT if on else (BAD_FG if m[1].startswith("❌") else MUTE))
+        elif kind == "direct":
+            self.add_direct(*m[1:])
         elif kind == "add":
             self.add_orders(m[1], m[2])
             if not m[1]:  # 모두 이미 있던 주문
