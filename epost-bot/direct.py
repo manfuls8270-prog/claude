@@ -12,6 +12,7 @@ from pathlib import Path
 import daylist
 
 DATA = Path(__file__).resolve().parent / "오프라인판매.json"
+BOX_KG = "5"  # 오프라인 한 박스 (사용자 설명)
 NAME = "오프라인 판매"  # 누가 적었든 한 줄로
 START = re.compile(r"^[^\w가-힣]*(?:직접|오프라인)(?:\s*(?:출고|배송|배달|판매|전달|거래|납품))?(?![가-힣A-Za-z0-9])[\s:/,.\-·)\]]*")
 ISO = re.compile(r"(?<!\d)(20\d\d)[-./](\d{1,2})[-./](\d{1,2})(?!\d)")
@@ -29,20 +30,23 @@ def _all():
 
 
 def load():
-    return _all()["rows"]
+    """기록들. 박스 수만 적은 것의 빈 무게는 한 박스 무게로 채움"""
+    data = _all()
+    kg = float(data["box_kg"] or BOX_KG)
+    return [dict(r, weight=f"{kg * r['boxes']:g}") if r.get("boxes") and not r["weight"] else r for r in data["rows"]]
 
 
 def box_kg():
-    """박스 수만 적은 글에 쓰는 한 박스 무게 (정하지 않았으면 빈 글)"""
-    return _all()["box_kg"]
+    """박스 수만 적은 글에 쓰는 한 박스 무게"""
+    return _all()["box_kg"] or BOX_KG
 
 
 def set_box_kg(text):
-    """한 박스 무게를 정함 → 무게가 빈 '박스 수만 적은 것' 도 채움. 이미 정해진 무게는 바꾸지 않음"""
+    """앞으로 적는 것의 한 박스 무게를 정함. 이미 적힌 것의 무게는 바꾸지 않음"""
     kg = _number(text)
     if not 0 < kg <= 30:
         raise ValueError("한 박스 무게를 5 나 10 처럼 적어 주세요.")
-    _save([dict(r, weight=f"{kg * r['boxes']:g}") if r.get("boxes") and not r["weight"] else r for r in load()], f"{kg:g}")
+    _save(load(), f"{kg:g}")
 
 
 def _number(text):
@@ -184,7 +188,7 @@ def put(day, name, kind, boxes, weight, rid="", who="앱에서 넣음"):
     n = int(re.sub(r"\D", "", boxes) or 0)
     kg = _number(weight) if weight.strip() else float(box_kg() or 0) * n
     if not 0 < kg < 100000:
-        raise ValueError("무게를 kg 숫자로 적어 주세요. 예: 50 (박스 수만 적으려면 아래에서 한 박스 무게를 먼저 정해 주세요)")
+        raise ValueError("무게를 kg 숫자로 적어 주세요. 예: 50 (박스 수만 적어도 돼요)")
     new, rows = {"date": day, "name": name.strip(), "kind": kind.strip(), "weight": f"{kg:g}", "boxes": n}, load()
     if rid:
         rows = [dict(r, **new) if r["id"] == rid else r for r in rows]

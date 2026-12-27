@@ -1819,7 +1819,7 @@ class App:
             return
         lost = [r for r in new if not r["weight"]]
         if lost:
-            self.say("오프라인 판매를 적었지만 " + ("한 박스가 몇 kg 인지 정해야 해요" if lost[0]["boxes"] else "무게를 읽지 못했어요") + f". [판매처별 실적] → [오프라인 판매] 에서 적어 주세요: {lost[0]['text'][:50]}")
+            self.say("오프라인 판매를 적었지만 " + f"무게나 박스 수를 읽지 못했어요. [판매처별 실적] → [오프라인 판매] 에서 적어 주세요: {lost[0]['text'][:50]}")
         else:
             self.say("오프라인 판매를 적었어요: " + ", ".join(" ".join(x for x in (r["name"], r["kind"], r["weight"] + "kg") if x) for r in new))
 
@@ -1909,7 +1909,7 @@ class App:
                 direct.set_box_kg(each.get())
             except (ValueError, OSError) as e:
                 return note.config(text=f"⚠️ {e}")
-            fill(f"한 박스를 {direct.box_kg()}kg 으로 세요.")
+            fill(f"앞으로 적는 것은 한 박스를 {direct.box_kg()}kg 으로 세요.")
             done()
         ttk.Button(bar, text="정하기", style="Small.TButton", command=set_each).pack(side="left")
         win.each, win.set_each = each, set_each
