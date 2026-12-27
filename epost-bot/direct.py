@@ -12,7 +12,7 @@ from pathlib import Path
 import daylist
 
 DATA = Path(__file__).resolve().parent / "오프라인판매.json"
-NAME = "오지안 오프라인"
+NAME = "오프라인 판매"  # 누가 적었든 한 줄로
 START = re.compile(r"^[^\w가-힣]*(?:직접|오프라인)(?:\s*(?:출고|배송|배달|판매|전달|거래|납품))?(?![가-힣A-Za-z0-9])[\s:/,.\-·)\]]*")
 ISO = re.compile(r"(?<!\d)(20\d\d)[-./](\d{1,2})[-./](\d{1,2})(?!\d)")
 DAY = re.compile(r"(?<![\d.])(1[0-2]|0?[1-9])(?:\s*월\s*(\d{1,2})\s*일?|/(\d{1,2}))(?!\d|\s*(?:kg|㎏|키로|킬로|번|박스|상자))", re.I)
@@ -73,6 +73,16 @@ def split(text):
             orders.append(block)
             title = False
     return "\n\n".join(orders), mine
+
+
+def title_only(text):
+    """'오프라인 판매' 만(또는 날짜·받는 곳까지만) 적고 내용은 다음 글로 보내려는 것인지"""
+    return bool(START.match(text)) and not KG.search(text) and not kind_of(START.sub("", text, count=1))
+
+
+def follows(text):
+    """제목 다음에 따로 보낸 내용인지: 무게나 박스가 있고, 전화번호·K번호(택배 주문)는 없는 글"""
+    return bool(KG.search(text)) and not PHONE.search(text) and not daylist.K_CODE.search(text)
 
 
 def _date(text, today):

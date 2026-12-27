@@ -343,9 +343,21 @@ class Telegram(threading.Thread):
         elif cmd in ("/status", "현황", "/현황"):
             self.ui_q.put(("status_req", cid))
         else:
-            text, own = direct.split(text)  # '직접 / 받는 곳 / 5번 20kg' = 택배 없이 보낸 것
+            who = msg.get("from") or {}
+            me, sent_at = (cid, who.get("id")), msg.get("date") or time.time()
+            titles = self.__dict__.setdefault("titles", {})  # '오프라인 판매' 만 먼저 보낸 사람: (그 글, 보낸 때)
+            title, at = titles.get(me, ("", 0))
+            if direct.title_only(text):
+                titles[me] = (text, sent_at)
+                return
+            if title and 0 <= sent_at - at <= 600 and direct.follows(text) and not direct.START.match(text) \
+                    and not any(o["phone"] or o["address"] for o in op.parse(text, self.cfg["products"], self.cfg["default_item"])):
+                titles[me] = (title, sent_at)  # 10분 안에 이어서 보내는 것도 모두
+                text = title + "\n" + text
+            else:
+                titles.pop(me, None) if direct.PHONE.search(text) or direct.START.match(text) else None
+            text, own = direct.split(text)  # '오프라인 판매 / 받는 곳 / 5번 20kg' = 택배 없이 보낸 것
             if own:
-                who = msg.get("from") or {}
                 name = (who.get("first_name", "") + " " + who.get("last_name", "")).strip() or who.get("username", "")
                 day = datetime.fromtimestamp(msg["date"]).date() if msg.get("date") else None  # 앱이 꺼져 있던 동안 온 글도 보낸 날로
                 self.ui_q.put(("direct", own, name, f"{cid}.{msg.get('message_id', time.time_ns())}", day))

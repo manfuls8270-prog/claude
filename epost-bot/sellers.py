@@ -14,7 +14,7 @@ import epost_list
 
 GRADES = ("로얄과", "못난이", "소과", "대과", "중소과", "2.5kg 로얄과")  # 사용자가 정한 분류
 NONE = "종류 안 적힘"
-REST, JIAN, BOTH, ALL = "소계 (오지안 제외)", "오지안 택배", "오지안 합계", "전체 합계"
+REST, JIAN, BOTH, ALL = "소계 (오지안 제외)", "오지안 택배", "오지안 택배 + 오프라인", "전체 합계"
 OWN = (JIAN, direct.NAME)
 
 
