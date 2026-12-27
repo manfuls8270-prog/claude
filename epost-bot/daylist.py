@@ -193,12 +193,13 @@ def from_labels(recs):
         r = row(o, (str(o.get("source") or "").split("·", 1) + [""])[1])
         m = SPLIT.search(r["memo"])
         r["memo"] = SPLIT.sub("", r["memo"]).strip()
-        r.update(labels=1, rec=o)  # 송장 수, 원래 기록
+        r.update(labels=1, rec=o, recs=[o])  # 송장 수, 원래 기록, 송장마다의 기록
         root = str(o.get("id") or "").rsplit("_", 1)[0]
         if m and m.group(1) and root:
             if root in at:
                 first = at[root]
                 first["labels"] += 1
+                first["recs"].append(o)
                 first["weight"] = f"{_float(first['weight']) + _float(r['weight']):g}"
                 continue
             at[root] = r

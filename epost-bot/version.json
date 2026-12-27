@@ -1,7 +1,7 @@
 {
-  "version": 105,
-  "date": "2026.12.26",
-  "note": "[지안 택배]·[접수 목록] 창을 넓혀 주소가 다 보이게. 줄을 누르면 주소 전체가 아래에 보임",
+  "version": 106,
+  "date": "2026.12.27",
+  "note": "지안 택배를 [운송장출력]·[우체국접수현황] 두 곳에서 맞춰 봄(보냄/출력만/미출력), 판매처별 실적과 매월 집계(월말 자동 저장), 작업 표시줄 아이콘 따로",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
@@ -32,6 +32,8 @@
     "evening.py",
     "epost_list.py",
     "epost_find.py",
-    "epost_auto.py"
+    "epost_auto.py",
+    "sellers.py",
+    "app.ico"
   ]
 }

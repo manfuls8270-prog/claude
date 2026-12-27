@@ -28,6 +28,7 @@ import address_fix as af
 import daylist
 import epost_auto
 import epost_list
+import sellers
 import evening
 import order_parser as op
 
@@ -1067,7 +1068,7 @@ class App:
         try:
             history.import_old(self.orders)
             app_rows = history.fill_original(history.load(), self.orders)
-            every = epost_list.combined(app_rows)  # 앱 기록 + 우체국 목록에서 찾아온 것
+            every = epost_list.combined(app_rows, every=True)  # 앱 기록 + 우체국 목록에서 찾아온 것
         except Exception as e:
             messagebox.showerror("접수 목록", f"접수 기록을 읽지 못했어요: {e}")
             return
@@ -1079,7 +1080,7 @@ class App:
         high = min(760, win.winfo_screenheight() - 120)
         win.geometry(f"{wide}x{high}+{(win.winfo_screenwidth() - wide) // 2}+30")
         win.transient(self.root)
-        tk.Label(win, text="지안 택배 모두 보기 (송장을 뽑아 보낸 것)" if jian_all else "우체국에 접수된 주문 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
+        tk.Label(win, text="지안 택배 모두 보기" if jian_all else "우체국에 접수된 주문 (날짜별)", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
         info = tk.Label(win, text="", bg=CARD, fg=MUTE, font=(FONT[0], 9))
         info.pack(anchor="w", pady=(4, 8))
         sbar = tk.Frame(win, bg=CARD)
@@ -1114,7 +1115,10 @@ class App:
             return box, t
         lbox, left = table(body, (("date", "접수일", 100), ("n", "송장", 50), ("kg", "무게", 70)), "extended")
         rbox, right = table(body, (("no", "번호", 42), ("date", "접수일", 84), ("name", "받는 분", 100), ("phone", "전화번호", 110), ("address", "주소 (보낸 그대로)", 220),
-                                   ("kind", "토마토 종류", 90), ("weight", "주문 무게", 65), ("labels", "송장", 45), ("memo", "메모", 110)), "browse")
+                                   ("kind", "토마토 종류", 90), ("weight", "주문 무게", 65), ("labels", "송장", 45), ("memo", "메모", 110),
+                                   ("printed", "상태", 72), ("tracking", "송장번호", 108)), "browse")
+        right.tag_configure("yet", foreground=BAD_FG)
+        right.tag_configure("only", foreground=FIX_FG)
         lbox.pack(side="left", fill="y", padx=(0, 14))
         rbox.pack(side="left", fill="both", expand=True)
 
@@ -1124,7 +1128,7 @@ class App:
             days[:] = history.by_day([r for r in every if daylist.is_jian(r)] if jian.get() else every)
             left.delete(*left.get_children())
             for d, rs in days:
-                left.insert("", "end", iid=d, values=(d, f"{len(rs)}장", f"{history.kg(rs)}kg"))
+                left.insert("", "end", iid=d, values=(d, f"{len(epost_list.sent(rs))}장", f"{history.kg(epost_list.sent(rs))}kg"))
             want = [d for d, _ in days if whole or d in keep] or [d for d, _ in days[:1]]
             if not query():
                 left.selection_set(want)
@@ -1132,7 +1136,7 @@ class App:
 
         def reload():
             nonlocal every
-            every = epost_list.combined(app_rows)
+            every = epost_list.combined(app_rows, every=True)
             fill(jian_all)
 
         def query():
@@ -1163,22 +1167,28 @@ class App:
             right.delete(*right.get_children())
             rows = picked()
             orders = history.orders_of(rows)
+            made = epost_list.sent(rows)  # 실제로 보낸 것만 셈
+            yet = "".join(f" · {word} {n}장" for k, word in ((epost_list.NOT_YET, "미출력"), ("출력만", "출력만 하고 안 보낸 것"))
+                          for n in [sum(epost_list.one(r) == k for r in rows)] if n)
             whole = len(days) > 1 and len(left.selection()) == len(days)
             if query() or whole:
                 orders.reverse()  # 최근 주문부터
             for i, r in enumerate(orders, 1):
-                right.insert("", "end", values=(i, r["date"], r["name"], r["phone"], r["address"], r["kind"], f"{r['weight']}kg" if r["weight"] else "",
-                                                f"{r['labels']}장", daylist._extra(r)))
+                state = epost_list.state(r["recs"])
+                right.insert("", "end", tags=("yet",) if epost_list.NOT_YET in state else ("only",) if "출력만" in state else (), values=(i, r["date"], r["name"], r["phone"], r["address"], r["kind"], f"{r['weight']}kg" if r["weight"] else "",
+                                                f"{r['labels']}장", daylist._extra(r), state,
+                                                ", ".join(x["tracking"] for x in r["recs"] if x.get("tracking"))))
             old = " · 예전 주문은 '주문 들어온 날짜'로 넣었어요" if any(r.get("note") == history.OLD for r in rows) else ""
             if query():
-                info.config(text=f"'{query()}' 찾음: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg · 마지막 접수 {orders[0]['date']}{old}"
+                info.config(text=f"'{query()}' 찾음: 주문 {len(orders)}건 · 송장 {len(made)}장 · {history.kg(made)}kg{yet} · 마지막 접수 {orders[0]['date']}{old}"
                             if orders else f"'{query()}' (으)로 접수된 주문이 없어요. 이름 일부나 전화번호 뒤 4자리로도 찾아보세요.")
                 return
-            info.config(text=f"{'모든 날짜' if whole else '고른 날'}: 주문 {len(orders)}건 · 송장 {len(rows)}장 · {history.kg(rows)}kg{old}" if days else
+            info.config(text=f"{'모든 날짜' if whole else '고른 날'}: 주문 {len(orders)}건 · 송장 {len(made)}장 · {history.kg(made)}kg{yet}{old}" if days else
                         "아직 지안 택배 기록이 없어요. 아래 [우체국에서 찾아오기] 를 눌러 주세요." if jian.get() else
                         "아직 기록이 없어요. 지금부터 우체국에 등록되는 주문이 날짜별로 쌓여요.")
 
         def excel(rows, tag):
+            rows = epost_list.sent(rows)
             if not rows:
                 messagebox.showinfo("접수 목록", "저장할 주문이 없어요.", parent=win)
                 return
@@ -1212,7 +1222,7 @@ class App:
             threading.Thread(target=work, daemon=True).start()
         def on_row(*_):
             v = right.item(right.selection()[0], "values") if right.selection() else ()
-            whole_row.config(text="   ".join(x for x in (v[2], v[3], v[4], v[8]) if x) if v else "줄을 누르면 주소 전체가 여기에 보여요.")
+            whole_row.config(text="   ".join(x for x in (v[2], v[3], v[4], v[8], "상태: " + v[9], v[10] and "송장번호 " + v[10]) if x) if v else "줄을 누르면 주소 전체가 여기에 보여요.")
         right.bind("<<TreeviewSelect>>", on_row)
         on_row()
         win.whole_row = whole_row
@@ -1221,18 +1231,20 @@ class App:
         win.find, win.jian = find, jian
         ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
         ttk.Button(bar, text="전체 엑셀", style="Small.TButton",
-                   command=lambda: excel([r for _, rs in days for r in rs], "지안" if jian.get() else "전체")).pack(side="right", padx=(0, 8))
+                   command=lambda: excel([r for _, rs in days for r in rs], "지안" if jian.get() else "전체")).pack(side="right", padx=(0, 4))
         ttk.Button(bar, text="보이는 것 엑셀", style="Ink.TButton",
                    command=lambda: excel(picked(), "검색" if query() else left.selection()[0] if len(left.selection()) == 1 else "고른날")
-                   ).pack(side="right", padx=(0, 8))
+                   ).pack(side="right", padx=(0, 4))
         tg_btn = ttk.Button(bar, text="텔레그램에 올리기", style="Small.TButton", command=to_telegram)
-        tg_btn.pack(side="right", padx=(0, 8))
+        tg_btn.pack(side="right", padx=(0, 4))
         ttk.Button(bar, text="생산량 보기", style="Ink.TButton",
-                   command=lambda: self.production_window(app_rows, win)).pack(side="right", padx=(0, 8))
+                   command=lambda: self.production_window(app_rows, win)).pack(side="right", padx=(0, 4))
         ttk.Button(bar, text="모든 날짜", style="Small.TButton",
                    command=lambda: (find.delete(0, "end"), fill(True))).pack(side="left")
         ttk.Button(bar, text="우체국에서 찾아오기", style="Small.TButton",
                    command=lambda: self.epost_list_window(app_rows, reload, win)).pack(side="left", padx=8)
+        ttk.Button(bar, text="판매처별 실적", style="Small.TButton",
+                   command=lambda: self.sellers_window(app_rows, win)).pack(side="left")
         win.reload, win.fill, win.info = reload, fill, info
         if jian_all:
             tk.Label(win, text=epost_auto.told() + (" · 매일 저녁 저절로 찾아와요" if epost_auto.load()["on"] else ""),
@@ -1330,13 +1342,88 @@ class App:
         ok = kind == "found"
         try:
             if ok:
-                text = epost_list.add(text, history.load()) if text else "새로 보낸 오지안 택배가 없어요."
+                text = epost_list.add(text, history.load(), whole=epost_auto.start()) if text else "새로 보낸 오지안 택배가 없어요."
             epost_auto.done(ok, text)
+            self.month_end()
         except Exception as e:
             traceback.print_exc()
             ok, text = False, str(e)
             epost_auto.done(False, text)
         self.say(("우체국에서 지안 택배를 찾아왔어요: " if ok else "지안 택배를 찾아오지 못했어요: ") + text.splitlines()[0])
+
+    def month_end(self):
+        """우체국에서 찾아온 바로 뒤: 끝난 달의 판매처별 집계를 엑셀로 저장"""
+        import history
+        s = epost_auto.load()
+        if not s["ok"] or s["ok"] != s["tried"]:  # 출하 확인까지 된 것만
+            return
+        try:
+            new = sellers.close_months(self.jian_sent(history.load()), SAVE_DIR)
+        except Exception:
+            return traceback.print_exc()
+        if new:
+            self.say(f"{', '.join(new)} 월별 집계를 저장했어요: 저장된주문 폴더의 월별집계_{new[-1]}.xlsx")
+
+    @staticmethod
+    def jian_sent(app_rows):
+        return [r for r in epost_list.combined(app_rows) if daylist.is_jian(r)]
+
+    def sellers_window(self, app_rows, parent=None):
+        """판매처별(쿠팡·네이버 등) 보낸 실적: 매월 집계와 날짜별"""
+        win = tk.Toplevel(self.root)
+        win.title("판매처별 실적")
+        win.configure(bg=CARD, padx=24, pady=20)
+        win.geometry(f"{min(1180, win.winfo_screenwidth() - 60)}x{min(640, win.winfo_screenheight() - 120)}")
+        win.transient(parent or self.root)
+        top = tk.Frame(win, bg=CARD)
+        top.pack(fill="x")
+        tk.Label(top, text="판매처별 보낸 실적", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(side="left")
+        month = tk.BooleanVar(win, value=True)
+        for text, v in (("날짜별", False), ("매월 집계", True)):
+            tk.Radiobutton(top, text=text, variable=month, value=v, command=lambda: show(), bg=CARD, fg=TEXT, activebackground=CARD,
+                           selectcolor=CARD, font=(FONT[0], 10), bd=0, highlightthickness=0).pack(side="right", padx=(8, 0))
+        tk.Label(win, text="종류마다 보낸 박스 수예요. 우체국에 2kg 으로 적힌 것은 5kg (내용품정보에 2.5kg 이 있으면 2.5kg) 으로 세요.",
+                 bg=CARD, fg=MUTE, font=(FONT[0], 10)).pack(anchor="w", pady=(2, 10))
+        bar = tk.Frame(win, bg=CARD)
+        bar.pack(side="bottom", fill="x", pady=(12, 0))
+        note = tk.Label(win, text="", bg=CARD, fg=MUTE, font=(FONT[0], 9))
+        note.pack(side="bottom", anchor="w", pady=(8, 0))
+        area = tk.Frame(win, bg=CARD)
+        area.pack(fill="both", expand=True)
+        t = ttk.Treeview(area, show="headings", selectmode="browse")
+        sy = ttk.Scrollbar(area, orient="vertical", command=t.yview)
+        t.configure(yscrollcommand=sy.set)
+        sy.pack(side="right", fill="y")
+        t.pack(side="left", fill="both", expand=True)
+        t.tag_configure("sum", background="#e3efe6", font=(FONT[0], 10, "bold"))
+        t.tag_configure("all", background="#d3e6d9", font=(FONT[0], 10, "bold"))
+
+        def show():
+            t.delete(*t.get_children())
+            heads, lines = sellers.table(self.jian_sent(app_rows), month.get())
+            t.configure(columns=[str(i) for i in range(len(heads))])
+            for i, h in enumerate(heads):
+                t.heading(str(i), text=h, anchor="w" if i < 2 else "e")
+                t.column(str(i), width=(80, 130)[i] if i < 2 else 90, minwidth=60, stretch=i == 1, anchor="w" if i < 2 else "e")
+            for v, kind in lines:
+                t.insert("", "end", tags=(kind,) if kind else (), values=v[:2] + [n or "-" for n in v[2:-2]] + [v[-2], f"{v[-1]:g}"])
+            note.config(text=(epost_auto.told() + " · 월말 저녁에 그 달 집계를 엑셀로 저절로 저장해요") if sellers.load() else
+                        "아직 다른 판매처 택배가 없어요. [우체국에서 찾아오기] 를 누르면 채워져요.")
+
+        def excel():
+            try:
+                p = sellers.save_excel(self.jian_sent(app_rows), SAVE_DIR / f"판매처별실적_{datetime.now():%Y%m%d_%H%M%S}.xlsx")
+            except Exception as e:
+                return messagebox.showerror("판매처별 실적", f"엑셀로 저장하지 못했어요: {e}", parent=win)
+            self.say(f"판매처별 실적을 엑셀로 저장했어요: {p.name}")
+            open_path(p)
+        ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right")
+        ttk.Button(bar, text="엑셀로 저장", style="Ink.TButton", command=excel).pack(side="right", padx=(0, 8))
+        ttk.Button(bar, text="우체국에서 찾아오기", style="Small.TButton",
+                   command=lambda: self.epost_list_window(app_rows, show, win)).pack(side="left")
+        show()
+        win.table, win.month, win.show, win.excel, win.note = t, month, show, excel, note
+        return win
 
     def epost_list_window(self, app_rows, done, parent):
         """우체국에서 지안 택배 목록을 찾아오거나, 복사한 목록을 붙여넣는 창"""
@@ -1345,7 +1432,7 @@ class App:
         win.configure(bg=CARD, padx=24, pady=20)
         win.transient(parent)
         tk.Label(win, text="우체국에서 지안 택배 찾아오기", bg=CARD, fg=TEXT, font=(FONT[0], 14, "bold")).pack(anchor="w")
-        tk.Label(win, text="크롬이 열려 [운송장출력] 에서 주문접수처 '오지안' 을 조회하고, 끝나면 저절로 닫혀요. 인쇄는 하지 않아요.",
+        tk.Label(win, text="크롬이 열려 [운송장출력] 과 [우체국접수현황] 을 맞춰 보고, 끝나면 저절로 닫혀요. 인쇄는 하지 않아요.",
                  bg=CARD, fg=MUTE, justify="left", font=(FONT[0], 10)).pack(anchor="w", pady=(4, 8))
         top = tk.Frame(win, bg=CARD)
         top.pack(anchor="w", pady=(0, 8))
@@ -1392,13 +1479,14 @@ class App:
             """찾아오기 소식. 창을 이미 닫았어도 찾은 것은 저장함"""
             if kind == "found":
                 try:
-                    text = epost_list.add(text, app_rows) if text else "우체국 화면에 오지안 택배가 0건으로 나왔어요. 있어야 하는 기간이면 날짜를 확인하고 다시 눌러 주세요."
+                    text = epost_list.add(text, app_rows, whole=asked["start"]) if text else "우체국 화면에 택배가 0건으로 나왔어요. 있어야 하는 기간이면 날짜를 확인하고 다시 눌러 주세요."
                 except Exception as e:
                     text = f"찾았지만 넣지 못했어요: {e}"
             elif kind == "find_fail":
                 text = f"찾아오지 못했어요: {text}\n아래에 직접 붙여넣어도 돼요. [화면 기록 복사] 를 누르고 클로드에 붙여넣어 주시면 고칠 수 있어요."
             if kind != "find_note":
                 epost_auto.done(kind == "found" and asked["start"] <= epost_auto.start(), text)
+                self.month_end()
             if not win.winfo_exists():
                 return self.say(text.replace("\n", " "))
             note.config(text=text)
@@ -1779,10 +1867,11 @@ class App:
             if hasattr(self, "logo_bar") and not self.logo_bar.winfo_ismapped():
                 self.logo_bar.pack(side="left", padx=(0, 22), after=self.logo_lbl)
             self.logo_lbl.config(image=img, text="", bd=0, highlightthickness=0, padx=0, pady=0, width=0, height=0)
-            try:
-                self.root.iconphoto(True, img)
-            except Exception:
-                pass
+            if not getattr(self.root, "own_icon", False):
+                try:
+                    self.root.iconphoto(True, img)
+                except Exception:
+                    pass
         else:
             self.logo_lbl.config(image="", text="＋\n로고 넣기", fg=DIM, font=(FONT[0], 9), width=9, height=3,
                                  highlightbackground=LINE, highlightthickness=1)
@@ -2490,10 +2579,13 @@ class App:
 
 def make_shortcut():
     """처음 한 번, 바탕화면에 '송장 출력' 바로가기를 만듭니다. (윈도우 전용)"""
-    if sys.platform != "win32" or (HERE / ".shortcut_done").exists():
+    if sys.platform != "win32":
         return
     try:
         import shortcut
+        done = HERE / ".shortcut_done"
+        if done.exists() and done.read_text(encoding="utf-8").strip() == shortcut.MADE:
+            return
         ok, msg = shortcut.make()
         (HERE / "바로가기기록.txt").write_text(("성공: " if ok else "실패: ") + msg, encoding="utf-8")
     except Exception:
@@ -2532,8 +2624,20 @@ def relaunch(small=False):
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
 
+def own_taskbar():
+    """작업 표시줄에서 다른 파이썬 프로그램(pythonw.exe)과 한 묶음·한 아이콘이 되지 않게. 창을 만들기 전에 불러야 함"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p("SongjangAuto.App"))
+    except Exception:
+        traceback.print_exc()
+
+
 def main():
     global LOCK
+    own_taskbar()
     lock = LOCK = single_instance()
     if lock is None:
         r = tk.Tk()
@@ -2550,6 +2654,12 @@ def main():
         relaunch("--min" in sys.argv)
         return
     root = tk.Tk()
+    try:
+        if sys.platform == "win32":
+            root.iconbitmap(default=str(HERE / "app.ico"))
+            root.own_icon = True
+    except Exception:
+        traceback.print_exc()
     if "--min" in sys.argv:  # 창이 잠깐이라도 앞에 뜨지 않게 그리기 전에 내림
         root.iconify()
     try:

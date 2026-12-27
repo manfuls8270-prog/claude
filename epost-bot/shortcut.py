@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+MADE = "2"  # 바로가기 모양이 바뀌면 올림 → 앱이 켜질 때 한 번 다시 만듦 (2: 우리 아이콘)
 
 
 def make(verbose=False):
@@ -22,6 +23,7 @@ def make(verbose=False):
         f"$s.TargetPath='{q(exe)}';"
         f"$s.Arguments='\"{q(HERE / 'app.py')}\"';"
         f"$s.WorkingDirectory='{q(HERE)}';"
+        f"$s.IconLocation='{q(HERE / 'app.ico')},0';"
         "$s.Description='우체국 송장 자동 출력';"
         "$s.Save();"
         "if(Test-Path $p){Write-Output ('OK|'+$p)}else{Write-Output ('NO|'+$p)}"
@@ -38,7 +40,7 @@ def make(verbose=False):
         err = r.stderr.decode("cp949", "replace") if r.stderr else ""
         line = next((l for l in out.splitlines() if l.startswith(("OK|", "NO|"))), "")
         if line.startswith("OK|"):
-            (HERE / ".shortcut_done").write_text("ok", encoding="utf-8")
+            (HERE / ".shortcut_done").write_text(MADE, encoding="utf-8")
             return True, line[3:]
         return False, (line[3:] + "\n" + err).strip() or "알 수 없는 이유"
     except Exception as e:

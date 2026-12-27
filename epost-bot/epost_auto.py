@@ -56,13 +56,16 @@ def due(now=None):
 def start(today=None):
     """찾을 첫날: 처음에는 FIRST, 그다음은 지난번보다 7일 앞 (늦게 송장을 뽑은 것까지)"""
     today, ok = today or date.today(), _time(load()["ok"])
-    first = ok.date() - timedelta(days=7) if ok > datetime.min else FIRST
+    first = ok.date() - timedelta(days=7) if ok > datetime.min and load().get("all") else FIRST  # all: 다른 판매처까지 처음부터 찾아온 뒤
     return min(max(first, FIRST, today - timedelta(days=366)), today)
 
 
 def done(ok, text, now=None):
     now = f"{now or datetime.now():%Y-%m-%dT%H:%M:%S}"
-    save(tried=now, ver=_version(), text=text, **({"ok": now} if ok else {}))
+    from epost_list import NO_CHECK
+    half = ok and NO_CHECK in text
+    ok = ok and not half
+    save(tried=now, ver=_version(), half=half, text=text, **({"ok": now, "all": True} if ok else {}))
 
 
 def told():
@@ -71,5 +74,5 @@ def told():
     ok = _time(s["ok"])
     line = f"마지막으로 찾아온 때: {ok:%m월 %d일 %H:%M}" if ok > datetime.min else "아직 우체국에서 찾아온 적이 없어요"
     if s["tried"] > s["ok"]:
-        line += " · 마지막 시도는 안 됐어요"
+        line += " · 목록은 왔지만 보냈는지 확인은 안 됐어요" if s.get("half") else " · 마지막 시도는 안 됐어요"
     return line
