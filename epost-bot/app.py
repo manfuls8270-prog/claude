@@ -28,6 +28,7 @@ import address_fix as af
 import daylist
 import epost_auto
 import direct
+import personal
 import epost_list
 import sellers
 import evening
@@ -126,6 +127,7 @@ def load_config():
             "zip": g("sender", "zip"), "address": g("sender", "address"),
             "weight_kg": g("order", "default_weight_kg", "5"),
             "receipt": g("epost", "receipt_loc", "오지안"),
+            "personal_receipt": g("epost", "personal_receipt_loc"),  # 개인 택배의 주문접수처 (처음 등록할 때 앱이 물어봄)
             "auto_print": g("epost", "auto_print", "no").lower() == "yes",
         },
         "products": [x.strip() for x in g("order", "products").split(",") if x.strip()],
@@ -347,23 +349,34 @@ class Telegram(threading.Thread):
             me, sent_at = (cid, who.get("id")), msg.get("date") or time.time()
             titles = self.__dict__.setdefault("titles", {})  # '오프라인 판매' 만 먼저 보낸 사람: (그 글, 보낸 때)
             title, at = titles.get(me, ("", 0))
+            if personal.title_only(text):  # '개인 택배' 만 먼저 보냄 → 바로 다음 주문 하나가 개인 택배
+                titles[me] = (personal.NAME, sent_at)
+                return
+            if title == personal.NAME:
+                if direct.PHONE.search(text) or direct.START.match(text) or not 0 <= sent_at - at <= personal.WAIT:
+                    titles.pop(me, None)
+                if personal.follows(text) and 0 <= sent_at - at <= personal.WAIT:
+                    text = title + "\n" + text
+                title = ""
             if direct.title_only(text):
                 titles[me] = (text, sent_at)
                 return
-            if title and 0 <= sent_at - at <= 600 and direct.follows(text) and not direct.START.match(text) \
+            if title and not personal.START.match(text) and 0 <= sent_at - at <= 600 and direct.follows(text) and not direct.START.match(text) \
                     and not any(o["phone"] or o["address"] for o in op.parse(text, self.cfg["products"], self.cfg["default_item"])):
                 titles[me] = (title, sent_at)  # 10분 안에 이어서 보내는 것도 모두
                 text = title + "\n" + text
             else:
                 titles.pop(me, None) if direct.PHONE.search(text) or direct.START.match(text) else None
+            text, mine = personal.split(text)  # '개인 택배' 로 시작하는 주문
             text, own = direct.split(text)  # '오프라인 판매 / 받는 곳 / 5번 20kg' = 택배 없이 보낸 것
             if own:
                 name = (who.get("first_name", "") + " " + who.get("last_name", "")).strip() or who.get("username", "")
                 day = datetime.fromtimestamp(msg["date"]).date() if msg.get("date") else None  # 앱이 꺼져 있던 동안 온 글도 보낸 날로
                 self.ui_q.put(("direct", own, name, f"{cid}.{msg.get('message_id', time.time_ns())}", day))
+            text = "\n\n".join(x for x in (text, mine and personal.NAME + "\n" + mine) if x)
             if not text:
                 return
-            orders = op.parse(text, self.cfg["products"], self.cfg["default_item"])
+            orders = personal.parse(text, self.cfg["products"], self.cfg["default_item"])
             if group:  # 단체방에서는 전화번호나 주소가 있는 글만 주문으로 봅니다 (잡담은 무시)
                 orders = [o for o in orders if o["phone"] or o["address"]]
                 if not orders:
@@ -453,6 +466,8 @@ class Worker(threading.Thread):
                             o["verified"] = [o["jibun"]]
                 # 한 건 등록될 때마다 바로 저장 → 중간에 꺼져도 같은 주문을 두 번 접수하지 않음
                 sender = dict(self.cfg["sender"], tell=lambda what, o: self.ui_q.put(("step", what, o.get("id"))))
+                if any(o.get("personal") for o in orders):  # 개인 택배끼리만 한 번에 보냄 (print_waiting)
+                    sender["receipt"] = sender["personal_receipt"]
                 nums = self.ep.issue(orders, sender, note) or []
                 self.ui_q.put(("done", ids, nums))
             except NotReady:
@@ -1790,6 +1805,14 @@ class App:
                     b["memo"] = " ".join(x for x in (o.get("memo"), f"[{w:g}kg 중 상자 {i + 1}/{n}]") if x)
                     out.append(b)
                 self.say(f"{o.get('name')} {w:g}kg → 상자 {n}개({mx:g}kg씩)로 나눠 송장 {n}장을 만들어요.")
+            elif personal.boxes(o) > 1:  # 개인 택배 '5kg 2박스' → 한 박스에 송장 1장
+                n = personal.boxes(o)
+                for i in range(n):
+                    b = dict(o, qty="1", box=f"{i + 1}/{n}")
+                    if o.get("id"):
+                        b["id"] = f"{o['id']}_{i + 1}"
+                    b["memo"] = " ".join(x for x in (o.get("memo"), f"[{w * n:g}kg 중 상자 {i + 1}/{n}]") if x)
+                    out.append(b)
             else:
                 out.append(o)
         # 같은 메시지 안의 똑같은 주문 → 상자 번호
@@ -1950,14 +1973,16 @@ class App:
         if not text:
             self.say("붙여넣기 칸이 비어 있어요.")
             return
+        text, mine = personal.split(text)
         text, own = direct.split(text)
+        text = "\n\n".join(x for x in (text, mine and personal.NAME + "\n" + mine) if x)
         if own:
             self.paste.delete("1.0", "end")
             self.paste.insert("1.0", text)
             self.add_direct(own, "붙여넣기")
             if not text:
                 return
-        orders = op.parse(text, self.cfg["products"], self.cfg["default_item"])
+        orders = personal.parse(text, self.cfg["products"], self.cfg["default_item"])
         if not orders:
             self.say("주문을 찾지 못했어요.")
             return
@@ -1996,6 +2021,8 @@ class App:
                 vals["memo"] = ((vals["memo"] + " · ") if vals["memo"] else "") + "원래: " + o["addr_orig"]
             else:
                 tag = "even" if i % 2 else "odd"
+            if o.get("personal"):
+                vals["memo"] = " · ".join(x for x in (personal.NAME, vals["memo"]) if x)
             chk = "☑" if o["id"] in self.checked else "☐"
             self.tree.insert("", "end", iid=o["id"], values=[chk] + [vals[k] for k, _, _ in FIELDS], tags=(tag,))
         self.fit_columns()
@@ -2494,6 +2521,49 @@ class App:
         self.root.destroy()
 
     # 출력
+    later = 0  # 지안 택배를 먼저 보내느라 남겨 둔 개인 택배 수
+    wrong_receipt = False  # 정해 둔 개인 택배 주문접수처를 우체국에서 고르지 못함
+
+    def ask_receipt(self):
+        """개인 택배를 어느 주문접수처로 등록할지 처음 한 번 정함. 정하면 바로 등록을 이어 감"""
+        win = self.receipt_win = tk.Toplevel(self.root)
+        win.title("개인 택배 주문접수처")
+        win.configure(bg=CARD, padx=24, pady=20)
+        win.transient(self.root)
+        tk.Label(win, text="개인 택배를 어느 주문접수처로 등록할까요?", bg=CARD, fg=TEXT, font=(FONT[0], 13, "bold")).pack(anchor="w")
+        tk.Label(win, text="우체국 개별등록 화면의 '주문접수처' 목록에 있는 이름을 똑같이 적어 주세요.\n한 번 정하면 다음부터는 묻지 않아요. '오지안' 은 지안 택배와 섞이므로 쓸 수 없어요.",
+                 bg=CARD, fg=MUTE, justify="left").pack(anchor="w", pady=(6, 10))
+        old = self.cfg["sender"].get("personal_receipt") or ""
+        name = tk.StringVar(win, value=old)
+        try:
+            known = sorted({x.get("who") for x in sellers.load().values()} - {None, "", personal.NAME})
+        except Exception:
+            known = []
+        box = ttk.Combobox(win, textvariable=name, values=known, width=34)
+        box.pack(anchor="w")
+        box.focus_set()
+        note = tk.Label(win, text=f"우체국에서 '{old}' 을(를) 고르지 못했어요. 이름을 확인해 주세요." if old and self.wrong_receipt else "", bg=CARD, fg=BAD_FG)
+        note.pack(anchor="w", pady=(6, 0))
+
+        def ok(*_):
+            v = re.sub(r"\s+", " ", name.get()).strip()
+            if not v or "지안" in v:
+                return note.config(text="지안 님 것이 아닌 주문접수처 이름을 적어 주세요.")
+            try:
+                set_config("epost", {"personal_receipt_loc": v})
+            except Exception as e:
+                return note.config(text=f"설정을 저장하지 못했어요: {e}")
+            self.cfg["sender"]["personal_receipt"] = v
+            self.wrong_receipt = False
+            win.destroy()
+            self.print_waiting()
+        bar = tk.Frame(win, bg=CARD)
+        bar.pack(fill="x", pady=(14, 0))
+        ttk.Button(bar, text="정하고 등록 시작", style="Accent.TButton", command=ok).pack(side="right")
+        ttk.Button(bar, text="닫기", style="Small.TButton", command=win.destroy).pack(side="right", padx=(0, 8))
+        box.bind("<Return>", ok)
+        win.name, win.ok, win.note = name, ok, note
+
     def print_waiting(self, chat_id=None):
         waiting = [o for o in self.orders if o["status"] == "대기"]
         if self.checked and not chat_id:  # 화면에서 체크한 주문이 있으면 그것만
@@ -2512,13 +2582,23 @@ class App:
             waiting = [o for o in waiting if not op.missing(o)]
             if not waiting:
                 return
+        later = [o for o in waiting if o.get("personal")]  # 주문접수처가 달라 지안 택배와 따로 등록·인쇄함
+        if later and len(later) < len(waiting):
+            waiting = [o for o in waiting if not o.get("personal")]
+        elif later:
+            if not self.cfg["sender"].get("personal_receipt") or self.wrong_receipt:
+                if chat_id:
+                    return self.say("개인 택배의 주문접수처를 아직 정하지 않았어요. 앱에서 [우체국 등록 시작] 을 눌러 정해 주세요.")
+                return self.ask_receipt()
+            later = []
+        self.later = len(later)
         for o in waiting:
             o["status"] = "처리중"
             o.pop("step", None)
             self.checked.discard(o["id"])
         self.save_orders()
         self.refresh()
-        self.say(f"우체국에 {len(waiting)}건 보내는 중…")
+        self.say(f"우체국에 {len(waiting)}건 보내는 중…" + (f" 개인 택배 {self.later}건은 이것이 끝난 뒤에 보내요." if self.later else ""))
         self.worker.jobs.put([dict(o) for o in waiting])
 
     def export(self):
@@ -2573,7 +2653,9 @@ class App:
         try:
             import history
             saved = {r.get("id") for r in history.load() if r.get("id")}
-            history.add([dict(o) for o in taken if o["id"] not in saved], (self.cfg.get("sender") or {}).get("receipt", ""))
+            new, sender = [dict(o) for o in taken if o["id"] not in saved], self.cfg.get("sender") or {}
+            for mine, key in ((False, "receipt"), (True, "personal_receipt")):
+                history.add([o for o in new if bool(o.get("personal")) == mine], sender.get(key, ""))
             self.drop_done()  # 접수 목록에 적힌 뒤에만 표에서 지움
             return " (표에서 지웠어요 → [접수 목록]에서 볼 수 있어요)" if taken else ""
         except Exception as e:
@@ -2701,6 +2783,9 @@ class App:
                 win.note.config(text=text)
         elif kind == "notify":
             self.say(m[1])
+            own = self.cfg["sender"].get("personal_receipt")
+            if own and f"주문접수처를 '{own}' 로 고르지" in m[1]:
+                self.wrong_receipt = True  # 다음에 누르면 이름을 다시 물어봄
             if m[1][:1] in ("❌", "⚠", "⏸"):
                 self.problem(m[1])
             # 진행·문제·로그인 소식은 앱 화면에만. 텔레그램에는 라벨 인쇄까지 끝났을 때 한 번만 (아래 done)
@@ -2738,6 +2823,9 @@ class App:
                 msg += self.record(taken)
             if maybe:
                 msg += f" ⚠️ {', '.join(maybe[:3])} 은(는) 우체국 목록에 있는지 먼저 보고, 없으면 두 번 눌러 [저장] 하세요."
+            if self.later:
+                msg += f" 개인 택배 {self.later}건이 남았어요. 인쇄가 끝나면 [우체국 등록 시작] 을 한 번 더 눌러 주세요."
+                self.later = 0
             if kind == "done" and self.printed and taken:
                 self.tg_all(f"✅ 송장 라벨 인쇄 완료 · {len(taken)}장")
             self.printed = False

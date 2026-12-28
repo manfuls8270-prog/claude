@@ -11,7 +11,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "접수기록.json"
-KEEP = ("id", "name", "phone", "zip", "address", "addr_orig", "addr_sent", "item", "qty", "weight", "memo", "source")
+KEEP = ("id", "name", "phone", "zip", "address", "addr_orig", "addr_sent", "item", "qty", "weight", "memo", "source", "personal")
 DIRECT = "\0직접"  # production 의 종류 칸에 함께 담는 오프라인 판매 무게의 이름
 OLD = "예전 주문 (주문 들어온 날짜)"
 COLS = (("date", "접수일", 12), ("time", "시각", 8), ("receipt", "주문접수처", 12), ("name", "받는 분", 16),

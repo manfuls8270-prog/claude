@@ -1,7 +1,7 @@
 {
-  "version": 110,
-  "date": "2026.12.27",
-  "note": "오프라인 판매를 택배와 섞지 않고 따로 집계 (매월·날짜별)",
+  "version": 111,
+  "date": "2026.12.28",
+  "note": "개인 택배를 지안 택배와 나눠 등록·집계 (5kg 은 우체국에 2kg 으로 입력)",
   "files": [
     "CLAUDE.md",
     "address_fix.py",
@@ -35,6 +35,7 @@
     "epost_auto.py",
     "sellers.py",
     "app.ico",
-    "direct.py"
+    "direct.py",
+    "personal.py"
   ]
 }

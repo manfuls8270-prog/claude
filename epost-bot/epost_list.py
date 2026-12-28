@@ -42,6 +42,7 @@ def clear():
 def parse(text, others=None):
     """복사한 표 → ({소포주문번호: 택배}, 뺀 수 {"2kg", "다른 곳"}, 못 읽은 줄들). others 를 주면 다른 판매처 택배를 거기에 담음.
     주문접수처를 모르는 2kg 은 다른 판매처 주문이라 뺌"""
+    import personal
     from sellers import grade, weigh
     got, out, bad, at = {}, {"2kg": 0, "다른 곳": 0}, [], DEFAULT
     for line in (text or "").splitlines():
@@ -62,7 +63,7 @@ def parse(text, others=None):
         if day and who and "지안" not in who:  # 주문접수처 칸이 있으면 오지안 것만
             out["다른 곳"] += 1
             if others is not None:
-                others[no] = {"date": day, "who": who, "weight": f"{kg:g}", "grade": grade(kg, cell("content") or cell("product")), "printed": printed, **{k: cell(k) for k in ("shipped", "delivery") if cell(k)}, **({"sure": True} if cell("content") else {})}
+                others[no] = {"date": day, "who": personal.NAME if personal.marked(cell("content")) or personal.marked(cell("product")) else who, "weight": f"{kg:g}", "grade": grade(kg, cell("content") or cell("product")), "printed": printed, **{k: cell(k) for k in ("shipped", "delivery") if cell(k)}, **({"sure": True} if cell("content") else {})}
         elif not day or not box:
             bad.append(line.strip())
         elif float(box.group(1)) == 2 and not who:
@@ -80,6 +81,8 @@ def _match(rows, listed, pairs=None):
     """앱 기록과 우체국 목록에서 같은 택배(같은 날·같은 이름)를 짝지음 → (목록에만 있는 번호들, 앱에만 있는 기록들)"""
     left = {}
     for r in rows:
+        if r.get("personal"):  # 개인 택배는 오지안 목록과 짝짓지 않음
+            continue
         left.setdefault(history._plain(r.get("name")), []).append(r)
     only = []
     for no in sorted(listed, key=lambda no: (listed[no].get("shipped") == PRINT_ONLY, listed[no].get("printed") == NOT_YET, no)):  # 실제로 보낸 것부터 짝지음

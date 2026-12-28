@@ -75,7 +75,7 @@ def row(o, who="", text=None):
     qty = str(o.get("qty") or "1")
     return {"name": o.get("name") or "", "phone": o.get("phone") or "",
             "address": o.get("addr_sent") or o.get("addr_orig") or o.get("address") or "", "item": item,
-            "qty": "" if qty == "1" else qty, "weight": str(o.get("weight") or ""), "memo": o.get("memo") or "", "who": who}
+            "qty": "" if qty == "1" else qty, "weight": str(o.get("weight") or ""), "memo": o.get("memo") or "", "who": who, **({"personal": True} if o.get("personal") else {})}
 
 
 def add(cid, rows, day=None):
@@ -94,6 +94,8 @@ K_CODE = re.compile(r"(?<![A-Za-z0-9])[Kk]\s?\d{1,4}(?![\dA-Za-z])")  # K12, k17
 
 def is_jian(r):
     """지안 님이 베트남 손님에게 받은 주문인지: K번호가 있거나, 지안 님이 올렸거나, 우체국 주문접수처가 오지안인 것 (사용자 설명)"""
+    if r.get("personal"):  # '개인 택배' 라고 적은 것은 누가 올렸든 지안 택배가 아님
+        return False
     return bool(K_CODE.search(f"{r.get('memo') or ''} {r.get('item') or ''}")) or "지안" in f"{r.get('who') or ''} {r.get('source') or ''} {r.get('receipt') or ''}"
 
 

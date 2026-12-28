@@ -9,6 +9,7 @@ id 의 '끝부분'으로 찾습니다.
 import re
 import time
 
+import personal
 import place
 
 READY = True
@@ -632,6 +633,7 @@ def product_text(o):
     """상품명 칸에 넣을 글: 메모의 코드(k10 등) + 상품 이름 (+ 수량). 예: 'k10 로얄토마토', 'K4 5번 토마토', 'k3 토마토 2박스'
     토마토 종류(4번·초록·상 …)도 넣어, 나중에 우체국 목록만 보고도 종류별로 셀 수 있게 합니다. 맨 뒤 낱말은 늘 상품 이름"""
     import daylist
+    mine = ["개인"] if o.get("personal") else []  # 우체국 목록에서 개인 택배를 알아보는 표시
     codes = re.findall(r"(?<![A-Za-z])[A-Za-z]{1,3}\d{1,4}(?!\d)", o.get("memo") or "")
     item = o.get("item") or ""
     qty = str(o.get("qty") or "1")
@@ -639,7 +641,7 @@ def product_text(o):
         item = f"{item} {qty}박스".strip()
     k = daylist.kind({"item": "", "memo": daylist.SPLIT.sub(" ", o.get("memo") or "")})
     kinds = [] if k == daylist.NO_KIND else [w for w in re.sub(r"[~+,]", " ", k).split() if w not in item]
-    return " ".join(codes + kinds + [item]).strip()
+    return " ".join(mine + codes + kinds + [item]).strip()
 
 
 def log_step(text):
@@ -690,7 +692,7 @@ def fill_one(page, o, default_kg="", receipt=""):
     if receipt and not set_combo(page, RECEIPT_LOC, receipt):
         raise RuntimeError(f"주문접수처를 '{receipt}' 로 고르지 못했어요")
     log_step("포장박스 무게")
-    fill_weight(page, o.get("weight") or default_kg)
+    fill_weight(page, personal.post_kg(o, o.get("weight") or default_kg))
     log_step("주문인 이름")
     type_into(page, CUST_NAME, plain_name(o["name"]))
     log_step("주소 (우편번호검색)")
@@ -989,17 +991,20 @@ def close_form(page):
         pass
 
 
-def refresh_list(page, receipt=""):
-    """신청정보등록 목록: 주문접수처를 맞추고 [조회] 를 눌러 방금 등록한 건이 보이게 합니다."""
+def refresh_list(page, receipt="", sure=False):
+    """신청정보등록 목록: 주문접수처를 맞추고 [조회] 를 눌러 방금 등록한 건이 보이게 합니다. sure: 맞추지 못하면 오류"""
+    ok = False
     try:
         ids = page.evaluate("""() => [...document.querySelectorAll('input[id$="cbbReceiptLoc_comboedit_input"]')]
             .filter(e => !e.id.includes('safaf001k06'))
             .filter(e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
             .map(e => e.id)""")
         if receipt and ids:
-            set_combo(page, ids[0][:-len("_comboedit_input")], receipt)
+            ok = set_combo(page, ids[0][:-len("_comboedit_input")], receipt)
     except Exception:
         pass
+    if sure and not ok:
+        raise RuntimeError(f"목록의 주문접수처를 '{receipt}' 로 맞추지 못했어요")
     try:
         btns = page.get_by_text("조회", exact=True)
         for k in range(btns.count()):
@@ -1011,6 +1016,28 @@ def refresh_list(page, receipt=""):
     except Exception:
         pass
     return False
+
+
+def shown_count(page):
+    """목록 위의 '총건수 : 3' 에서 3. 못 읽으면 None"""
+    try:
+        return page.evaluate(r"""() => {
+            const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+            const leaf = [...document.querySelectorAll('div, span')].filter(e => vis(e) && !e.querySelector('div, span') && !e.closest('[id*="safaf001k06"]'));
+            for (const e of leaf) {
+                const m = (e.innerText || '').trim().match(/^총\s*건수\s*:?\s*([\d,]*)\s*건?$/);
+                if (!m) continue;
+                if (m[1]) return parseInt(m[1].replace(/,/g, ''));
+                const a = e.getBoundingClientRect();
+                const n = leaf.filter(x => /^[\d,]+$/.test((x.innerText || '').trim())).map(x => [x.getBoundingClientRect(), x])
+                    .filter(([r]) => Math.abs((r.top + r.bottom - a.top - a.bottom) / 2) < 12 && r.left >= a.left && r.left < a.right + 120)
+                    .sort((p, q) => p[0].left - q[0].left);
+                if (n.length) return parseInt(n[0][1].innerText.replace(/,/g, ''));
+            }
+            return null;
+        }""")
+    except Exception:
+        return None
 
 
 def click_print_popup(page, wait_ms=15000):
@@ -1044,10 +1071,15 @@ def click_print_popup(page, wait_ms=15000):
     return False
 
 
-def select_all_and_print(page, notify, confirm=True, receipt="", auto_print=False):
-    """등록된 목록을 [조회] 로 새로 불러 모두 선택하고 [라벨인쇄] 를 누릅니다."""
+def select_all_and_print(page, notify, confirm=True, receipt="", auto_print=False, only=0):
+    """등록된 목록을 [조회] 로 새로 불러 모두 선택하고 [라벨인쇄] 를 누릅니다.
+    only: 이만큼보다 많이 보이면 다른 사람이 등록한 것이 섞인 것이라 누르지 않음 (개인 택배)"""
     close_form(page)
-    refresh_list(page, receipt)  # 새로 불러오면 체크가 모두 꺼진 상태 → 한 번 눌러 전체 선택
+    refresh_list(page, receipt, sure=bool(only))  # 새로 불러오면 체크가 모두 꺼진 상태 → 한 번 눌러 전체 선택
+    n = shown_count(page) if only else None
+    if n and n > only:
+        notify(f"⚠️ 개인 택배 {only}건은 등록했어요. 그런데 '{receipt}' 목록에 {n}건이 있어서 [라벨인쇄] 는 누르지 않았어요. 크롬에서 방금 등록한 것만 골라 [라벨인쇄] 를 눌러 주세요.")
+        return
     try:
         el(page, MAIN_ALL).click(timeout=8000)
     except Exception:
@@ -1112,7 +1144,8 @@ def register_all(page, orders, sender, notify, confirm=True):
     elif any(r is not None for r in results):
         try:
             select_all_and_print(page, notify, confirm, (sender or {}).get("receipt", ""),
-                                 bool((sender or {}).get("auto_print")))
+                                 bool((sender or {}).get("auto_print")),
+                                 len(orders) if any(o.get("personal") for o in orders) else 0)
         except Exception as e:  # 등록은 끝났으므로 '완료'로 두어야 함 (대기로 돌리면 두 번 접수됨)
             log_step(f"❌ 라벨인쇄 문제: {str(e)[:300]}")
             notify("⚠️ 등록은 모두 됐는데 [라벨인쇄] 를 누르지 못했어요. 우체국 화면에서 직접 [라벨인쇄] 를 눌러 주세요.")
