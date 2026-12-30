@@ -289,6 +289,9 @@ def plain_name(name):
 def split_address(addr):
     """'경북 영천시 화북면 자천6길 14 101동' → ('경북 영천시 화북면 자천6길 14', '101동')"""
     addr = re.sub(r"\s+", " ", addr).strip()
+    got = place.moved(addr)
+    if got:  # '가나길 행복타운 41 108동' → '가나길 41', '행복타운 108동'
+        return got[0], got[2]
     m = re.match(r"(.*?(?:로|길|대로)\s*\d+(?:-\d+)?)(?![\d가-힣-])(?:\s*,?\s*(.*))?$", addr)
     if m:
         return m.group(1).strip(), (m.group(2) or "").strip()
@@ -301,6 +304,13 @@ def split_address(addr):
     return addr, ""
 
 
+
+
+def building_queries(base, detail):
+    """도로명+번호로 안 나올 때 마지막으로: '가나길 행복타운', '가나길 행복' (사용자가 직접 찾은 방법). 번호가 같은 줄만 고르는 것은 그대로"""
+    from address_fix import building_name
+    road, name = [w for w in base.split() if re.search(r"(로|길)$", w)], building_name(detail)
+    return list(dict.fromkeys(f"{road[-1]} {n}" for n in (name, place.core(name)))) if road and name else []
 
 
 def search_queries(base, jibun="", detail=""):
@@ -419,7 +429,8 @@ def fill_address(page, address, verified=()):
     strict = [b for b in wants if b in (verified or ()) or place.has_town(b)]  # 시·군·구가 없는 글만으로는 고르지 않음
     if not strict:
         raise RuntimeError(f"시·군·구가 없어 주소를 확인할 수 없어요: {base}")
-    row = fill_address_popup(page, wants, strict, detail)
+    got = place.moved(re.sub(r"\s+", " ", address).strip())
+    row = fill_address_popup(page, wants, strict, detail, got[1] if got else "")
     after = addr_value(page)
     if not value_ok(after, strict, row):
         raise RuntimeError(f"주소가 제대로 들어가지 않았어요: {base} (우체국 칸: {after or '비어 있음'})")
@@ -495,21 +506,23 @@ def detail_text(current, detail, hints=""):
         return detail or " "
     paren = m.group(0)
     inside = re.sub(r"[(),\s]", " ", paren).split()
+    like = lambda w, ws: any(w == x or min(len(w), len(x)) >= 3 and (w.startswith(x) or x.startswith(w)) for x in ws)  # 영남타운 = 영남타운아파트
     known = set((detail + " " + (hints or "")).replace(",", " ").replace("(", " ").replace(")", " ").split())
-    if hints and not (set(inside) & known):  # 이 주소와 상관없는 글(전에 남은 것)이면 버림
+    if hints and not any(like(w, known) for w in inside):  # 이 주소와 상관없는 글(전에 남은 것)이면 버림
         return detail or " "
-    rest = [w for w in re.sub(r"[()]", " ", detail).replace(",", " ").split() if w not in inside]
+    rest = [w for w in re.sub(r"[()]", " ", detail).replace(",", " ").split() if not (w in inside or not re.search(r"\d", w) and like(w, inside))]
     return (paren + " " + " ".join(rest)).strip()
 
 
-def fill_address_popup(page, bases, wants, detail):
-    """주소 뒷부분을 짧게 나눠 차례로 검색하고, wants 와 똑같은 줄이 나오면 누릅니다. 누른 줄의 글을 돌려줍니다."""
+def fill_address_popup(page, bases, wants, detail, name=""):
+    """주소 뒷부분을 짧게 나눠 차례로 검색하고, wants 와 똑같은 줄이 나오면 누릅니다. 누른 줄의 글을 돌려줍니다.
+    name: 건물 이름이 번호 앞에 끼어 있던 주소면, 고른 곳의 건물 이름도 이것과 맞아야 함"""
     el(page, CUST_ADDR).click()
     el(page, ZIP_BTN).get_by_text("우편번호검색").click()
     q = el(page, ZIP_QUERY)
     q.wait_for(state="visible", timeout=WAIT)
     row = ""
-    queries = list(dict.fromkeys(x for b in bases for x in search_queries(b, "", detail)))
+    queries = list(dict.fromkeys([x for b in bases for x in search_queries(b, "", detail)] + building_queries(bases[0], detail)))
     for query in queries:
         q.click()
         q.fill(query)
@@ -531,6 +544,12 @@ def fill_address_popup(page, bases, wants, detail):
         log_step("우편번호검색에서 똑같은 주소 없음: " + " / ".join(queries))
         raise RuntimeError(f"우체국에서 똑같은 주소를 찾지 못해 등록하지 않았어요: {bases[0]}")
     d = el(page, ZIP_DETAIL)
+    for _ in range(5):  # 사이트가 건물 이름을 상세주소 칸에 채울 때까지 잠깐
+        if not name or place.same_building(name, row + " " + _value(d)):
+            break
+        page.wait_for_timeout(400)
+    if name and not place.same_building(name, row + " " + _value(d)):
+        raise RuntimeError(f"'{bases[0]}' 이(가) {name} 인지 우체국에서 확인되지 않아 등록하지 않았어요. 맞으면 두 번 눌러 주소를 '{bases[0].split()[-2]} {bases[0].split()[-1]} {name}' 순서로 고쳐 주세요")
     d.dblclick()
     d.fill(detail_text(_value(d), detail, " ".join(bases)))
     page.wait_for_timeout(300)

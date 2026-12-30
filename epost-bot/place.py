@@ -61,6 +61,31 @@ def _parse(addr):
 INCHEON = {"서구": ("서해구", "검단구"), "중구": ("영종구", "제물포구"), "동구": ("제물포구",)}  # 2026-07 인천 옛 구 → 새 구
 
 
+# '가나길 행복타운 41 108동 603호' : 도로 이름과 건물번호 사이에 건물 이름을 적은 것. 뒤에 동·호·층이 이어질 때만 (아니면 41 이 호수일 수 있음)
+MOVED = re.compile(r"^(?P<road>.*\S(?:로|길))\s+(?P<name>[가-힣A-Za-z]{2,}(?:\s[가-힣A-Za-z]{2,})?)\s*(?P<num>\d+(?:-\d+)?)[\s,]+(?P<rest>(?:\d+|[가-하A-Za-z])\s*동(?![가-힣])|\d+\s*[호층](?![가-힣]))(?P<more>.*)$")
+KIND = re.compile(r"(?:아파트|타운|빌라|맨션|빌딩|빌리지|오피스텔|주택|상가|APT|apt)+$")
+
+
+def moved(addr):
+    """건물 이름이 번호 앞에 끼어 있으면 (기본 주소, 건물 이름, 상세주소), 아니면 None.
+    '가나아파트 3 108동' 의 3 은 3차일 수도 있어, 우체국에 등록할 때 그 번호의 건물 이름이 맞는지 꼭 견줍니다 (same_building)"""
+    m = MOVED.match(re.sub(r"\s+", " ", addr or "").strip())
+    if not m or any(re.search(r"(?:[시군구읍면동리로길]|(?<!상)가)$", w) for w in m.group("name").split()):
+        return None
+    return f"{m.group('road')} {m.group('num')}", m.group("name"), f"{m.group('name')} {m.group('rest')}{m.group('more')}".strip()
+
+
+def core(name):
+    """'영남타운' → '영남' 처럼 아파트·타운 같은 말을 뺀 건물 이름 (너무 짧아지면 그대로)"""
+    name = re.sub(r"\s", "", name or "")
+    short = KIND.sub("", name)
+    return short if len(short) >= 2 else name
+
+
+def same_building(name, text):
+    return core(name) in re.sub(r"\s", "", text or "")
+
+
 def _areas(area):
     """지역 이름의 새 이름·옛 이름 조합들 (어느 쪽이 옛 이름이든). 하나라도 text 에 모두 있으면 같은 지역"""
     from address_fix import OLD_NAMES
@@ -72,6 +97,8 @@ def _areas(area):
             alt.append(_word("전남광주통합특별시"))
         if "인천" in area:
             alt += INCHEON.get(w, ())
+        if re.fullmatch(r"[가-힣]{2,}[읍면]", w):  # 면이 읍으로 바뀐 곳 (이름과 시·군이 같으면 같은 곳)
+            alt.append(w[:-1] + ("읍" if w[-1] == "면" else "면"))
         # '경남 밀양 …' 처럼 시·군·구 글자를 뺀 것
         if re.fullmatch(r"[가-힣]{2,4}", w) and not re.search(r"[시군구읍면]$", w) and (
                 i > 0 and w not in ("제주", "광주") or w == "광주" and "경기" in area[:i] or w == "제주" and "제주" in area[:i]):

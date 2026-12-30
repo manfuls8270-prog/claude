@@ -164,6 +164,9 @@ def split_base(addr):
     """기본 주소(… 도로명 건물번호 / … 리·동 번지)와 상세주소(동·호·층 등)를 나눕니다.
     도로명에 오타가 있어도 되도록 '세 번째 낱말 이후 처음 나오는 숫자 낱말' 을 건물번호로 봅니다."""
     addr = re.sub(r"\s+", " ", addr or "").strip()
+    got = place.moved(addr)
+    if got:  # '가나길 행복타운 41 108동' → '가나길 41', '행복타운 108동'
+        return got[0], got[2]
     words = addr.split(" ")
     for i, w in enumerate(words):
         if i >= 2 and re.fullmatch(r"(산\s?)?\d+(-\d+)?(번지)?,?", w):
